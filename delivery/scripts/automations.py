@@ -55,8 +55,10 @@ def load_template(name: str) -> dict:
 
 
 def create_command(template: dict, enable: bool) -> list[str]:
-    required = ("name", "trigger", "prompt", "provider")
+    required = ("name", "trigger", "prompt")
     missing = [key for key in required if not template.get(key)]
+    if not template.get("bot") and not template.get("provider"):
+        missing.append("provider|bot")
     if missing:
         raise RuntimeError("şablon eksik: " + ", ".join(missing))
     args = [
@@ -68,24 +70,43 @@ def create_command(template: dict, enable: bool) -> list[str]:
         str(template["trigger"]),
         "--prompt",
         str(template["prompt"]),
-        "--provider",
-        str(template["provider"]),
         "--json",
     ]
+    if template.get("bot"):
+        args += ["--bot", str(template["bot"])]
+        if template.get("agent"):
+            args += ["--agent", str(template["agent"])]
+        if template.get("model"):
+            args += ["--model", str(template["model"])]
+        if template.get("effort"):
+            args += ["--effort", str(template["effort"])]
+        args += ["--runs-in", str(template.get("runs_in") or "new")]
+        if template.get("results_to"):
+            args += ["--results-to", str(template["results_to"])]
+    else:
+        args += ["--provider", str(template["provider"])]
+        if template.get("repo"):
+            args += ["--repo", str(template["repo"])]
+        if template.get("workspace"):
+            args += ["--workspace", str(template["workspace"])]
+        if template.get("reuse_session"):
+            args += ["--reuse-session"]
+        extra_args = template.get("extra_agent_args")
+        if not extra_args and (template.get("model") or template.get("effort")):
+            parts = []
+            if template.get("model"):
+                parts.append(f"--model {template['model']}")
+            if template.get("effort"):
+                parts.append(f"--effort {template['effort']}")
+            extra_args = " ".join(parts)
+        if extra_args:
+            args += [f"--extra-agent-args={extra_args}"]
     if template.get("time"):
         args += ["--time", str(template["time"])]
     if template.get("timezone"):
         args += ["--timezone", str(template["timezone"])]
     if template.get("precheck"):
         args += ["--precheck", str(template["precheck"])]
-    if template.get("repo"):
-        args += ["--repo", str(template["repo"])]
-    if template.get("workspace"):
-        args += ["--workspace", str(template["workspace"])]
-    if template.get("reuse_session"):
-        args += ["--reuse-session"]
-    if template.get("extra_agent_args"):
-        args += [f"--extra-agent-args={template['extra_agent_args']}"]
     if not enable:
         args += ["--disabled"]
     return args
@@ -128,10 +149,26 @@ def main() -> int:
     project = project_root(args.project)
     try:
         if args.command == "templates":
-            names = sorted(
-                path.stem for path in TEMPLATES.glob("*.y*ml") if path.is_file()
+            paths = sorted(
+                (path for path in TEMPLATES.glob("*.y*ml") if path.is_file()),
+                key=lambda p: p.stem,
             )
-            data = {"ok": True, "templates": names}
+            names = [path.stem for path in paths]
+            groups: dict[str, list[dict[str, str]]] = {}
+            for path in paths:
+                meta = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+                if not isinstance(meta, dict):
+                    meta = {}
+                category = str(meta.get("category") or "diger")
+                groups.setdefault(category, []).append(
+                    {
+                        "id": path.stem,
+                        "name": str(meta.get("name") or path.stem),
+                        "owner_role": str(meta.get("owner_role") or ""),
+                        "goal": str(meta.get("goal") or ""),
+                    }
+                )
+            data = {"ok": True, "templates": names, "groups": groups}
         elif args.command == "list":
             data = orca(["automations", "list", "--json"], project)
         elif args.command == "create":

@@ -1,0 +1,20 @@
+# Marketing & Commercial nöbetçi botu — varsayılan kapalı.
+name: "demir-kit marketing watch"
+category: "rol-sorumlulari"
+owner_role: "marketing"
+goal: "Mağaza, landing ve fiyatlama işlerinin konumlandırma ve büyüme hedefleriyle uyumunu denetlemek"
+trigger: "0 10,16 * * 1-5"
+timezone: "Europe/Istanbul"
+prompt: >-
+  `gh issue list --state open --label commercial-revise --json number,title`
+  çıktısını incele. `positioning.md`, `gtm-lite.md` ve `monetization-brief.md`
+  ile çelişki varsa kısa Türkçe `CR-*` bulgusu ve düzeltme önerisi yaz. Kod
+  değiştirme, kendi başına onay verme.
+provider: "cursor"
+bot: "Growth Marketer"
+agent: "cursor"
+model: "grok-4.7"
+effort: "medium"
+runs_in: "new"
+precheck: "gh issue list --state open --label commercial-revise --json number -q '.[0].number'"
+reuse_session: false
