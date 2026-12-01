@@ -1,5 +1,8 @@
 # Açık PR kuyruğu — varsayılan kapalı.
 name: "demir-kit PR queue"
+category: "hat-bakimi"
+owner_role: "release-operator"
+goal: "Açık teslimat kuyruğundaki kırmızı kontrolleri ve bekleyen insan kararlarını toplamak"
 trigger: "0 * * * 1-5"
 timezone: "Europe/Istanbul"
 prompt: >-
@@ -7,5 +10,7 @@ prompt: >-
   başarısız kontrolü ve kısa nedeni raporla; yeşil PR'ları merge etme.
   İnsan kararı gerekenleri tek soruda topla.
 provider: "opencode2"
+model: "deepseek-v4.1-flash"
+effort: "low"
 precheck: "gh pr list --state open --json number -q '.[0].number'"
 reuse_session: false
