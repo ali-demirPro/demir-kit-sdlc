@@ -92,7 +92,11 @@ def create_command(template: dict, enable: bool) -> list[str]:
         if template.get("reuse_session"):
             args += ["--reuse-session"]
         extra_args = template.get("extra_agent_args")
-        if not extra_args and (template.get("model") or template.get("effort")):
+        if (
+            not extra_args
+            and template.get("provider") != "opencode2"
+            and (template.get("model") or template.get("effort"))
+        ):
             parts = []
             if template.get("model"):
                 parts.append(f"--model {template['model']}")
