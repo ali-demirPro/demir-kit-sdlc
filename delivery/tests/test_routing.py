@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,7 @@ SCRIPTS = ROOT / "delivery" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import routing  # noqa: E402
+from kitlib import yamlish  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("brief", SCRIPTS / "brief.py")
 brief = importlib.util.module_from_spec(spec)
@@ -33,6 +36,78 @@ def seal(surfaces=("kit.docs",), risk="medium", factory=None) -> str:
     if factory:
         data["factory"] = factory
     return "```yaml demir-kit\n" + yaml.safe_dump(data, sort_keys=False) + "```\n"
+
+
+class YamlishTests(unittest.TestCase):
+    """T-3 and AC-3: one parser, and the D-2 backlog is explicit."""
+
+    # First-pass modules that parse fenced blocks. Each must call the shared
+    # parser; usage/cycle carry no YAML block parser at all.
+    PARSER_CALLERS = ("routing.py", "next-leaf.py", "closure.py")
+
+    # D-2 (#374) migrates these remaining inline copies. The exact set is the
+    # AC-3 measurement: a new copy makes this test red, and so does removing a
+    # copy without moving it into the caller set above.
+    BACKLOG = {
+        "approval_sweep.py",
+        "approvals.py",
+        "brief.py",
+        "cp_close.py",
+        "doctor.py",
+        "doctor_approval.py",
+        "report.py",
+        "review_packet.py",
+        "seal_lint.py",
+        "status.py",
+        "transition.py",
+    }
+
+    INLINE_PARSER = re.compile(r"```yaml\\s\+[^\n]*\(\.\*\?\)")
+
+    def test_parse_block_returns_the_tagged_mapping(self) -> None:
+        body = (
+            "before\n"
+            "```yaml demir-kit\n"
+            "demir_kit_version: '2'\n"
+            "epic: 364\n"
+            "risk: {level: medium}\n"
+            "```\n"
+            "after\n"
+        )
+        self.assertEqual(
+            yamlish.parse_block(body, "demir-kit"),
+            {"demir_kit_version": "2", "epic": 364, "risk": {"level": "medium"}},
+        )
+        self.assertEqual(yamlish.parse_block(body, "demir-kit-epic"), {})
+        self.assertEqual(
+            yamlish.parse_block(body, "demir-kit")["epic"], 364
+        )
+
+    def test_fallbacks_are_empty_instead_of_raising(self) -> None:
+        self.assertEqual(yamlish.parse_block("", "demir-kit"), {})
+        self.assertEqual(
+            yamlish.parse_block("```yaml demir-kit\n[broken\n```", "demir-kit"),
+            {},
+        )
+        self.assertEqual(
+            yamlish.parse_block("```yaml demir-kit\n- a\n- b\n```", "demir-kit"),
+            {},
+        )
+
+    def test_first_pass_modules_call_the_shared_parser(self) -> None:
+        for name in self.PARSER_CALLERS:
+            text = (SCRIPTS / name).read_text(encoding="utf-8")
+            self.assertIn("yamlish.parse_block(", text, name)
+            self.assertNotRegex(text, self.INLINE_PARSER.pattern, name)
+
+    def test_inline_yaml_block_parsers_match_the_d2_backlog(self) -> None:
+        found = {
+            path.name
+            for path in sorted(SCRIPTS.glob("*.py"))
+            if self.INLINE_PARSER.search(path.read_text(encoding="utf-8"))
+        }
+        self.assertFalse(found & set(self.PARSER_CALLERS))
+        self.assertEqual(found, self.BACKLOG)
 
 
 class RoutingTests(unittest.TestCase):
@@ -138,12 +213,37 @@ class RoutingTests(unittest.TestCase):
         self.assertIn("no-op", routing.next_action({"leaf-done"}, False))
         self.assertIn("epic kapandı", routing.next_action({"epic-done"}, True))
 
-    def test_kit_prefix(self) -> None:
+    def test_kit_prefix_vendored_product_with_one_git_root(self) -> None:
+        # Regression: the vendored kit and the product share one git common
+        # root, so the prefix must come from kit.config, not a path compare.
+        with tempfile.TemporaryDirectory() as directory:
+            product = Path(directory)
+            (product / "kit.config.yaml").write_text(
+                "kit:\n  root: demir-kit\n", encoding="utf-8"
+            )
+            kit_copy = product / "demir-kit"
+            kit_copy.mkdir()
+            (kit_copy / "VERSION").write_text("2.65.1\n", encoding="utf-8")
+            subprocess.run(["git", "init", "-q", str(product)], check=True)
+            self.assertEqual(
+                routing.kit_prefix(kit_copy, product), "demir-kit/"
+            )
+
+    def test_kit_prefix_self_host_is_empty(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "kit.config.yaml").write_text("kit:\n  root: demir-kit\n")
-            self.assertEqual(routing.kit_prefix(Path("/kit"), root), "demir-kit/")
+            (root / "kit.config.yaml").write_text(
+                'kit:\n  root: "."\n', encoding="utf-8"
+            )
             self.assertEqual(routing.kit_prefix(root, root), "")
+
+    def test_checkout_scoped_callers_use_checkout_root(self) -> None:
+        wave = (SCRIPTS / "review_wave.py").read_text(encoding="utf-8")
+        self.assertIn("worktree = str(routing.checkout_root(ROOT))", wave)
+        report = (SCRIPTS / "report.py").read_text(encoding="utf-8")
+        self.assertIn("CHECKOUT = routing.checkout_root(ROOT)", report)
+        self.assertIn("cwd=CHECKOUT", report)
+        self.assertIn('state_path = PROJECT / ".orchestration"', report)
 
     def test_project_root(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -219,6 +319,12 @@ class BriefTests(unittest.TestCase):
     def test_is_epic(self) -> None:
         self.assertTrue(routing.is_epic("```yaml demir-kit-epic\nx: 1\n```"))
         self.assertFalse(routing.is_epic(seal()))
+
+    def test_is_epic_keeps_the_opening_fence_semantics(self) -> None:
+        # Legacy behaviour: an epic block that is still being written (no
+        # closing fence) is already an epic, not a leaf.
+        self.assertTrue(routing.is_epic("```yaml demir-kit-epic\nx: 1\n"))
+        self.assertTrue(routing.is_epic("```yaml demir-kit-epic\n"))
 
     def test_json_is_deterministic(self) -> None:
         first = json.dumps(
