@@ -9,6 +9,11 @@ from pathlib import Path
 
 import yaml
 
+from kitlib import config as kitconfig
+from kitlib import root as kitroot
+from kitlib import yamlish
+from kitlib.paths import KIT_ROOT
+
 DEFAULT_PATH = "ui_feature"
 NARROW_ORDER = (
     "store_release",
@@ -39,21 +44,21 @@ INACTIVE_REASONS = {
 }
 
 
-def project_root(kit_root: Path, cwd: Path | None = None) -> Path:
-    current = Path(cwd) if cwd else Path.cwd()
-    return current if (current / "kit.config.yaml").is_file() else kit_root
+from kitlib.root import project_root  # re-export; sole ``def`` lives in kitlib.root
+
+def checkout_root(cwd: Path | None = None) -> Path:
+    """Current checkout (the linked worktree when present); session/report scoped."""
+    return kitroot.checkout_root(cwd)
 
 
 def kit_prefix(kit_root: Path, cwd: Path | None = None) -> str:
-    project = project_root(kit_root, cwd)
-    if project == kit_root:
-        return ""
-    try:
-        config = yaml.safe_load((project / "kit.config.yaml").read_text(encoding="utf-8")) or {}
-    except (FileNotFoundError, yaml.YAMLError):
-        config = {}
-    root = str((config.get("kit") or {}).get("root") or "demir-kit").strip("/")
-    return f"{root}/" if root else ""
+    """Vendored kit directory inside the product; ``""`` for a self-host.
+
+    The prefix comes from ``kit.config.yaml: kit.root``, never from a path
+    comparison: a vendored kit and its product share one git common root.
+    """
+    root = kitconfig.kit_root_name(project_root(kit_root, project=cwd))
+    return "" if root in {"", "."} else f"{root}/"
 
 
 def load_registry(root: Path) -> dict:
@@ -63,18 +68,18 @@ def load_registry(root: Path) -> dict:
 
 
 def seal_body(body: str) -> dict:
-    match = re.search(r"```yaml\s+demir-kit\s*\n(.*?)```", body, re.S)
-    if not match:
-        return {}
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return yamlish.parse_block(body, "demir-kit")
 
 
 def is_epic(body: str) -> bool:
-    return bool(re.search(r"```yaml\s+demir-kit-epic\s*\n", body))
+    """Legacy semantics: the opening fence alone marks an epic block.
+
+    ``yamlish.has_block`` also requires the closing fence; a seal that is still
+    being written must keep resolving as an epic, as it did before kitlib.
+    """
+    return (
+        re.search(r"```yaml\s+demir-kit-epic\s*\n", body or "") is not None
+    )
 
 
 def all_agents(registry: dict) -> list[str]:
@@ -126,7 +131,7 @@ def detect_signal(registry: dict, seal: dict):
 
 
 def strip_seal(body: str) -> str:
-    return re.sub(r"```yaml\s+demir-kit(?:-epic)?\s*\n.*?```", "", body, flags=re.S)
+    return yamlish.strip_blocks(body)
 
 
 def detect_path_detail(
@@ -298,12 +303,22 @@ def _dedupe(items) -> list[str]:
 ROUTE_INDEX_VERSION = 1
 ROUTE_INDEX_KEYS = {"version", "entries"}
 ROUTE_ENTRY_KEYS = {"surface", "path", "tags", "weight"}
+# Optional per entry: ``section`` — the bölüm hedefi. Route/brief render
+# ``path#section`` so a long document is read at one heading, never in full.
+ROUTE_ENTRY_OPTIONAL_KEYS = {"section"}
 ROUTE_CLASSES = ("sink", "window", "retrieved", "candidate")
 ROUTE_SOURCES = {"seal", "resolver", "index", "static"}
 # One line per path: sink beats window, window beats retrieved/candidate.
 ROUTE_PRIORITY = {"sink": 4, "window": 3, "retrieved": 2, "candidate": 1}
 # Matching entries below this weight stay visible as candidates with a reason.
 ROUTE_MIN_WEIGHT = 2
+
+
+def route_target(item: dict) -> str:
+    """Display target for one route item: ``path#section`` when a section is set."""
+    path = str(item.get("path", ""))
+    section = str(item.get("section") or "").strip()
+    return f"{path}#{section}" if section else path
 
 
 class RouteIndexError(ValueError):
@@ -446,7 +461,7 @@ def load_route_index(path: Path, root: Path | None = None) -> dict | None:
     path = Path(path)
     if not path.is_file():
         return None
-    base = Path(root) if root is not None else path.resolve().parents[2]
+    base = Path(root) if root is not None else KIT_ROOT
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:
@@ -471,7 +486,9 @@ def load_route_index(path: Path, root: Path | None = None) -> dict | None:
         label = f"{path}: entries[{position}]"
         if not isinstance(entry, dict):
             raise RouteIndexError(f"{label}: mapping olmalı")
-        unknown = sorted(set(entry) - ROUTE_ENTRY_KEYS)
+        unknown = sorted(
+            set(entry) - (ROUTE_ENTRY_KEYS | ROUTE_ENTRY_OPTIONAL_KEYS)
+        )
         if unknown:
             raise RouteIndexError(f"{label}: bilinmeyen anahtar: {', '.join(unknown)}")
         missing = sorted(ROUTE_ENTRY_KEYS - set(entry))
@@ -494,14 +511,20 @@ def load_route_index(path: Path, root: Path | None = None) -> dict | None:
         weight = entry.get("weight")
         if not _is_number(weight) or weight <= 0:
             raise RouteIndexError(f"{label}: weight pozitif sayı olmalı")
-        result.append(
-            {
-                "surface": surface.strip(),
-                "path": entry_path,
-                "tags": list(tags),
-                "weight": weight,
-            }
-        )
+        section = entry.get("section")
+        if section is not None:
+            if not isinstance(section, str) or not section.strip():
+                raise RouteIndexError(f"{label}: section boş olmayan string olmalı")
+            section = section.strip()
+        entry_out = {
+            "surface": surface.strip(),
+            "path": entry_path,
+            "tags": list(tags),
+            "weight": weight,
+        }
+        if section is not None:
+            entry_out["section"] = section
+        result.append(entry_out)
 
     return {"version": version, "entries": result}
 
@@ -607,17 +630,18 @@ def build_route(
 
     selected.sort(key=lambda entry: (-float(entry["weight"]), str(entry["path"])))
     for entry in selected:
-        add(
-            {
-                "class": "retrieved",
-                "path": f"{prefix}{entry['path']}",
-                "source": "index",
-                "reason": (
-                    f"surface {entry['surface']} eşleşti "
-                    f"(weight {entry['weight']})"
-                ),
-            }
-        )
+        item = {
+            "class": "retrieved",
+            "path": f"{prefix}{entry['path']}",
+            "source": "index",
+            "reason": (
+                f"surface {entry['surface']} eşleşti "
+                f"(weight {entry['weight']})"
+            ),
+        }
+        if entry.get("section"):
+            item["section"] = str(entry["section"])
+        add(item)
     candidates.sort(key=lambda item: (item["path"], item["reason"]))
     for item in candidates:
         add(item)
@@ -630,7 +654,7 @@ def render_route(route: list[dict], fallback: str | None = None) -> str:
         lines.append(f"fallback: {fallback}")
     for item in route:
         lines.append(
-            f"{item['class']} {item['path']} "
+            f"{item['class']} {route_target(item)} "
             f"(source: {item['source']}, reason: {item['reason']})"
         )
     return "\n".join(lines) + ("\n" if lines else "")

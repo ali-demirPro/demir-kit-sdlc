@@ -138,6 +138,14 @@ class LeafSchemaTests(DoctorTestCase):
         errors = doctor.validate_schema(bad, LEAF_SCHEMA)
         self.assertTrue(any("izin verilmeyen alan" in item for item in errors))
 
+    def test_undefined_seal_surface_is_error(self) -> None:
+        bad = leaf(surfaces=["kit.unknown"])
+        doctor.check_issue_body(fenced("demir-kit", bad), [], None)
+        self.assertTrue(
+            any("tanımsız surface 'kit.unknown'" in item for item in doctor.ERRORS),
+            doctor.ERRORS,
+        )
+
     def test_test_plan_must_cover_every_ac(self) -> None:
         bad = leaf()
         bad["tests_plan"][0]["cases"] = []
@@ -1414,6 +1422,76 @@ class VersionDriftTests(DoctorTestCase):
         self.assertEqual(doctor.WARNS, [])
 
 
+class ChangelogTests(DoctorTestCase):
+    def _check(self, body: str, version: str) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "CHANGELOG.md").write_text(body, encoding="utf-8")
+            doctor.check_changelog(root, version)
+
+    def test_valid_changelog_passes(self) -> None:
+        self._check(
+            "# Changelog\n\n"
+            "## 2.1.0 — 2026-02-02\n\n- yeni\n\n"
+            "## 2.0.0 — 2026-01-01\n\n- eski\n",
+            "2.1.0",
+        )
+        self.assertEqual(doctor.ERRORS, [])
+        self.assertEqual(doctor.WARNS, [])
+
+    def test_mid_file_changelog_header_errors(self) -> None:
+        self._check(
+            "## 2.65.1 — 2026-11-11\n\n- a\n\n"
+            "# Changelog\n\n"
+            "## 2.65.0 — 2026-11-10\n\n- b\n",
+            "2.65.1",
+        )
+        self.assertTrue(any("# Changelog" in item for item in doctor.ERRORS), doctor.ERRORS)
+
+    def test_duplicate_version_errors(self) -> None:
+        self._check(
+            "# Changelog\n\n"
+            "## 2.65.1 — 2026-11-11\n\n- a\n\n"
+            "## 2.64.0 — 2026-11-10\n\n- b\n\n"
+            "## 2.64.0 — 2026-11-10\n\n- c\n",
+            "2.65.1",
+        )
+        self.assertTrue(
+            any("2.64.0" in item and "birden" in item for item in doctor.ERRORS),
+            doctor.ERRORS,
+        )
+
+    def test_versions_must_descend(self) -> None:
+        self._check(
+            "# Changelog\n\n"
+            "## 2.63.0 — 2026-11-09\n\n- a\n\n"
+            "## 2.64.0 — 2026-11-10\n\n- b\n",
+            "2.63.0",
+        )
+        self.assertTrue(any("azal" in item for item in doctor.ERRORS), doctor.ERRORS)
+
+    def test_first_version_must_match_version(self) -> None:
+        self._check(
+            "# Changelog\n\n"
+            "## 2.64.0 — 2026-11-10\n\n- a\n",
+            "2.65.1",
+        )
+        self.assertTrue(any("2.64.0" in item for item in doctor.ERRORS), doctor.ERRORS)
+
+    def test_broken_fixture_like_issue_371(self) -> None:
+        self._check(
+            "## 2.65.1 — 2026-11-11\n\n- a\n\n"
+            "## 2.65.0 — 2026-11-10\n\n- b\n\n"
+            "## 2.64.0 — 2026-11-10\n\n- c\n\n"
+            "# Changelog\n\n"
+            "## 2.64.0 — 2026-11-10\n\n- d\n\n"
+            "## 2.63.0 — 2026-11-09\n\n- e\n",
+            "2.65.1",
+        )
+        self.assertTrue(any("# Changelog" in item for item in doctor.ERRORS), doctor.ERRORS)
+        self.assertTrue(any("2.64.0" in item for item in doctor.ERRORS), doctor.ERRORS)
+
+
 class InstalledSkillsTests(DoctorTestCase):
     def make_root(self, root: Path, *, stale: bool) -> None:
         (root / "skills" / "demo").mkdir(parents=True)
@@ -2119,6 +2197,264 @@ class RiskBaselineInvariantTest(unittest.TestCase):
                 1,
                 f"{risk}: rigor insan kapısını değiştirdi: {gate_sets[risk]}",
             )
+
+
+class ApprovalBindingTests(DoctorTestCase):
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def parent_commit(self) -> str:
+        """HEAD~1, or skip on a single-commit (shallow) history."""
+        try:
+            return self.git("rev-parse", "HEAD~1")
+        except subprocess.CalledProcessError:
+            self.skipTest("history'de HEAD~1 yok (shallow clone)")
+
+    def run_issue(self, body: str, comments: list[dict]) -> None:
+        issue = {
+            "body": body,
+            "labels": [{"name": "agent-approved"}],
+            "title": "test",
+        }
+
+        def fake_run(command):
+            if "/comments" in command[-1]:
+                return json.dumps(comments)
+            return json.dumps(issue)
+
+        with patch.object(doctor, "run", side_effect=fake_run):
+            doctor.check_issue(333, root=ROOT)
+
+    def accept(self, digest: str, base: str, issue: int = 333) -> dict:
+        body = (
+            "```yaml demir-kit-accept\n"
+            'demir_kit_version: "2"\n'
+            f"issue: {issue}\n"
+            "by: human\n"
+            "decision: accepted\n"
+            f"binding_sha256: {digest}\n"
+            f"binding_base: {base}\n"
+            "```\n"
+        )
+        return {
+            "body": body,
+            "user": {"login": "human"},
+            "author_association": "MEMBER",
+            "created_at": "2026-11-10T06:00:00Z",
+        }
+
+    def digest(self, body: str, base: str) -> str:
+        return doctor.approvals_lib.binding_digest(body, base, ROOT)
+
+    def test_matching_digest_passes(self) -> None:
+        body = fenced("demir-kit", leaf())
+        base = self.git("rev-parse", "HEAD")
+        self.run_issue(body, [self.accept(self.digest(body, base), base)])
+        self.assertFalse(any("onay geçersiz" in item for item in doctor.ERRORS))
+
+    def test_short_base_sha_passes(self) -> None:
+        body = fenced("demir-kit", leaf())
+        base = self.parent_commit()[:7]
+        self.run_issue(body, [self.accept(self.digest(body, base), base)])
+        self.assertFalse(any("onay geçersiz" in item for item in doctor.ERRORS))
+
+    def test_ancestor_base_passes_without_head_equality(self) -> None:
+        body = fenced("demir-kit", leaf())
+        base = self.parent_commit()
+        self.run_issue(body, [self.accept(self.digest(body, base), base)])
+        self.assertFalse(any("onay geçersiz" in item for item in doctor.ERRORS))
+
+    def test_changed_body_invalidates_approval(self) -> None:
+        body = fenced("demir-kit", leaf())
+        base = self.git("rev-parse", "HEAD")
+        stale = self.digest(fenced("demir-kit", leaf(intent="Başka bir niyet.")), base)
+        self.run_issue(body, [self.accept(stale, base)])
+        self.assertTrue(any("onay geçersiz" in item for item in doctor.ERRORS))
+
+    def test_base_not_ancestor_invalidates_approval(self) -> None:
+        body = fenced("demir-kit", leaf())
+        base = "deadbeef" * 5
+        self.run_issue(body, [self.accept(self.digest(body, base), base)])
+        self.assertTrue(any("onay geçersiz" in item for item in doctor.ERRORS))
+        self.assertTrue(any("atası değil" in item for item in doctor.ERRORS))
+
+    def test_legacy_approval_still_passes(self) -> None:
+        body = fenced("demir-kit", leaf())
+        legacy = {
+            "body": (
+                "```yaml demir-kit-accept\n"
+                'demir_kit_version: "2"\n'
+                "issue: 333\n"
+                "by: human\n"
+                "decision: accepted\n"
+                "```\n"
+            ),
+            "user": {"login": "human"},
+            "author_association": "MEMBER",
+        }
+        self.run_issue(body, [legacy])
+        self.assertFalse(any("onay geçersiz" in item for item in doctor.ERRORS))
+
+
+class EvidenceHeadTests(DoctorTestCase):
+    def git(self, *args: str) -> str:
+        return subprocess.run(
+            ["git", *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def parent_commit(self) -> str:
+        """HEAD~1, or skip on a single-commit (shallow) history."""
+        try:
+            return self.git("rev-parse", "HEAD~1")
+        except subprocess.CalledProcessError:
+            self.skipTest("history'de HEAD~1 yok (shallow clone)")
+
+    def record(self, commit: str) -> dict:
+        verification = {
+            "commit": commit,
+            "diff_hash": "sha256:" + "0" * 64,
+            "ci": {"status": "skipped", "reason": "unit test"},
+            "reviewers": [
+                {
+                    "role": "adversarial",
+                    "id": "ses_reviewer",
+                    "model": "test-model",
+                    "prompt_hash": "sha256:" + "1" * 64,
+                    "diff_hash": "sha256:" + "0" * 64,
+                }
+            ],
+        }
+        return evidence(verification=verification)
+
+    def issue_with(self, comments: list[dict]) -> dict:
+        return {
+            "body": fenced("demir-kit", leaf(package_version=2)),
+            "labels": [{"name": "leaf-done"}],
+            "title": "test",
+        }
+
+    def run_record(self, commit: str) -> None:
+        record = self.record(commit)
+        issue = self.issue_with([])
+        comments = [{"body": fenced("demir-kit-evidence", record)}]
+
+        def fake_run(command):
+            if "/comments" in command[-1]:
+                return json.dumps(comments)
+            return json.dumps(issue)
+
+        with patch.object(doctor, "run", side_effect=fake_run), patch.object(
+            doctor.evidence_lib, "verify", return_value=[]
+        ):
+            doctor.check_issue(333, root=ROOT)
+
+    def run_evidence_file(self, commit: str):
+        issue = self.issue_with([])
+        comments: list[dict] = []
+
+        def fake_run(command):
+            if "/comments" in command[-1]:
+                return json.dumps(comments)
+            return json.dumps(issue)
+
+        with tempfile.TemporaryDirectory(prefix="evidence-file-") as tmp:
+            path = Path(tmp) / "evidence.yaml"
+            path.write_text(yaml.safe_dump(self.record(commit)), encoding="utf-8")
+            with patch.object(doctor, "run", side_effect=fake_run), patch.object(
+                doctor.evidence_lib, "verify", return_value=[]
+            ):
+                doctor.check_issue(333, root=ROOT, evidence_file=path)
+
+    def orphan_commit(self) -> str:
+        tree = self.git("rev-parse", "HEAD^{tree}")
+        return subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit-tree",
+                tree,
+                "-m",
+                "orphan evidence commit",
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def test_evidence_commit_at_head_passes(self) -> None:
+        self.run_record(self.git("rev-parse", "HEAD"))
+        self.assertFalse(
+            any("evidence.commit HEAD" in item for item in doctor.ERRORS)
+        )
+
+    def test_evidence_commit_behind_head_passes(self) -> None:
+        self.run_record(self.parent_commit())
+        self.assertFalse(
+            any("evidence.commit HEAD" in item for item in doctor.ERRORS)
+        )
+
+    def test_evidence_commit_not_ancestor_fails(self) -> None:
+        self.run_record(self.orphan_commit())
+        self.assertTrue(
+            any("evidence.commit HEAD'in atası değil" in item for item in doctor.ERRORS)
+        )
+
+    def test_unresolvable_evidence_commit_fails(self) -> None:
+        self.run_record("b" * 40)
+        self.assertTrue(
+            any("evidence.commit çözülemedi" in item for item in doctor.ERRORS)
+        )
+
+    def test_evidence_file_commit_not_ancestor_fails(self) -> None:
+        self.run_evidence_file(self.orphan_commit())
+        self.assertTrue(
+            any("evidence.commit HEAD'in atası değil" in item for item in doctor.ERRORS)
+        )
+
+    def test_evidence_file_commit_ancestor_passes(self) -> None:
+        self.run_evidence_file(self.parent_commit())
+        self.assertFalse(
+            any("evidence.commit HEAD" in item for item in doctor.ERRORS)
+        )
+
+    def test_approval_block_schema_is_optional_and_typed(self) -> None:
+        record = evidence(
+            approval={
+                "binding_sha256": "sha256:" + "0" * 64,
+                "approved_at": "2026-11-10T06:00:00Z",
+                "approved_by": "human",
+            }
+        )
+        self.assertEqual(doctor.validate_schema(record, EVIDENCE_SCHEMA), [])
+        with_base = evidence(
+            approval={
+                "binding_sha256": "sha256:" + "0" * 64,
+                "binding_base": "0123456",
+                "approved_at": "2026-11-10T06:00:00Z",
+                "approved_by": "human",
+            }
+        )
+        self.assertEqual(doctor.validate_schema(with_base, EVIDENCE_SCHEMA), [])
+        self.assertTrue(
+            doctor.validate_schema(
+                evidence(approval={"binding_sha256": "sha256:" + "0" * 64}),
+                EVIDENCE_SCHEMA,
+            )
+        )
 
 
 if __name__ == "__main__":

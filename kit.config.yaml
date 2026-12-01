@@ -3,7 +3,7 @@
 
 kit:
   root: .
-  version: "2.63.0"
+  version: "2.67.0"
   protocol: "2"
   upstream:
     git: https://github.com/ali-demirPro/demir-kit-sdlc.git
@@ -20,6 +20,7 @@ orca:
   gate_contract: delivery/policies/quality-gates.md
   orchestration_readme: delivery/protocol/execution.md
   epic_worktree: true
+  inherit_session_model: true
 
 process:
   # Tören ağırlığı: minimal | standard | full. Risk tabanı ve insan kapıları

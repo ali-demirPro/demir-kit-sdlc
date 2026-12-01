@@ -1,5 +1,92 @@
 # Changelog
 
+## 2.67.0 — 2026-11-21
+
+- **Superpowers Faz 1 (Epic S, #386)** — `obra/superpowers` v7.0.2 (MIT)
+  yönteminden seçmeli üç disiplin kardeş doküman olarak eklendi; yeni state,
+  script veya şema yok.
+- **Skill yazımı** — `delivery/policies/skill-writing/` altında
+  `discovery.md` (description = ne zaman, isim, token bütçesi),
+  `bulletproofing.md` (kaçış yolları, gerekçe tablosu) ve `pressure-evals.md`
+  (RED-GREEN-REFACTOR ile baskı testi; `eval.py` zorunluluğu getirmez).
+- **TDD ve kanıt** — `skills/behavior-gate/` altında `tdd-discipline.md`
+  (kırmızı-önce, testten önce yazılan kodu sil, tüm suite) ve `verification.md`
+  (taze kanıt olmadan tamamlık iddiası yok).
+- **Review fix-loop** — `skills/adversarial-review/fix-loop.md`: tur 1–3 aynı
+  implementer, tur 4–5 taze implementer + daha yetkin model, controller
+  düzeltmez, 5. tur sonrası karar defteri.
+- Sürüm 2.67.0.
+
+## 2.65.1 — 2026-11-11
+
+- **Orca eklentisi çökmesi (düzeltme)** — `activate` ilk durum taramasını
+  beklemez; çok sayıda workspace'te `status.py --json` 10 sn'yi aşınca Orca
+  işçiyi "hazır olmadı" diye 3 kez yeniden başlatıp `errored` bırakıyordu. İlk
+  tarama arka planda koşar, panel isteği uçuştaki tura katılır.
+- **Worktree tekrarı** — aynı deponun ana checkout ve epic worktree'leri
+  `git-common-dir` ile tek taramaya iner; `status.py` ve içindeki `gh` çağrısı
+  worktree sayısıyla çoğalmaz.
+- Sürüm 2.65.1.
+
+## 2.65.0 — 2026-11-10
+
+- **Kit manifesti (Epic P5, #337)** — `vendor_sync.py --seal` deterministik
+  `KIT-MANIFEST.json` üretir (yol, sha256, bytes, sürüm, kaynak commit);
+  `--check` kaynak checkout olmadan manifest ve yerel baytlarla doğrular,
+  `--check-live` eski kaynak↔hedef karşılaştırmasını korur. `install.sh --seal`
+  kit ağacını mühürler; `adopt` kopyayı mühürleyerek kapatır.
+- **Ürün digest katmanı (Epic P5, #338)** — `doctor --product` commit ancestry
+  ve `KIT-MANIFEST.json` digest'ini ayrı satırlarda raporlar; değişmiş dosyanın
+  adı, beklenen ve gerçek digest yazılır. Manifest yoksa `not_run` + gerekçe
+  (strict'te kırmızı); düzeltme #353'te izleniyor.
+- **`not_run` dürüstlüğü (Epic P5, #340)** — `tests[].result` sözlüğü
+  `pass | fail | skip | not_run`; `not_run` zorunlu `note` taşır ve asla pass
+  sayılmaz. `doctor` not_run satırlarını gerekçesiyle basar, koşan/koşmayan
+  sayısını özetler. `findings[].status: waived` gerekçe ister; eski kayıtlar
+  geçerli kalır.
+- Sürüm 2.65.0.
+
+## 2.64.0 — 2026-11-10
+
+- **Süreç nabzı (Epic P10, #347)** — `status.py --json` kökte `pulse` bloğu ve
+  her epic'te `machinery` taşır: `.kit/cycle.jsonl`'dan pencere tabanlı leaf,
+  gate, review ve engel sayıları; lead süresi p50/p90. Defter yoksa tüm sayılar
+  `null`; önceki pencerede hiç olay yoksa `prev_delta` `null` (sıfır uydurulmaz).
+- Gate tekrarı defterden güvenilir türetilemediği için metrik `gate_failures`
+  (`reason` içinde `exit=N`, N>0) olarak tanımlandı; satırlar CP değil çağrı
+  başına yazılıyor.
+- Eski (pulse'suz/machinery'siz) önbellek `--offline` ile yüklenmeye devam eder.
+- **Görünür panel (Epic P10, #348)** — Orca paneli filo şeridi, proje nabzı
+  (sparkline dahil), epic detayında süreç karnesi ve canlı epic panosu
+  (`bitti`/`devam`/`sırada`) çizer. Nabız toplama saf `src/pulse.ts` içinde;
+  `cost` durum çubuğu ölçüm yokken `-` yerine `yok` yazar.
+- Test izolasyonu (#346): kurulu skill denetimi testte atlanır
+  (`DEMIR_KIT_DOCTOR_IGNORE_INSTALLED=1`), `seal_lint` `.ts`/`orca plugin`
+  izlerini kanıt sayar.
+- Sürüm 2.64.0.
+
+- **Onay bağlama (Epic #292, #333)** — `demir-kit-accept` bloğu artık
+  `binding_sha256` + `binding_base` taşır: seal gövdesi + onay anındaki taban
+  commit'in digest'i. Seal onaydan sonra değişirse ya da taban commit HEAD'in
+  atası değilse `doctor --issue` hata verir ve `guard.sh` kaynak yazımını
+  reddeder; alanı taşımayan eski kayıtlar geriye dönük geçerlidir.
+- `evidence.commit` HEAD'in atası olmalıdır (eşitlik değil), böylece sonraki
+  CP commit'leri önceki kanıtı geçersiz kılmaz; `evidence.schema.json` opsiyonel
+  `approval` bloğu (`binding_sha256`, `binding_base`, `approved_at`,
+  `approved_by`) kazandı.
+- Kısa `binding_base` sha'sı digest üretiminde ve doğrulamasında tam sha'ya
+  çözülür; `doctor --evidence` kaydı da ata kuralından geçer, çözülemeyen
+  `evidence.commit` hatadır. `guard.sh` onay yorumlarını veya seal gövdesini
+  okuyamazsa fail-closed BLOCK verir.
+- T2 ve I1 sözleşme satırları digest + taban commit bağını yazacak şekilde
+  güncellendi.
+- **Capability yazma sınırı (Epic #292, #334)** — `CONTRACT.md` I1 ve
+  `policies/quality-gates.md` kaynak kapısı (G1) bölümü, seal yüzeylerinin
+  capability path allowlist'i dışına yazımı G1 ihlali sayar; seal'de tanımsız
+  surface `guard.sh` içinde fail-closed BLOCK, `doctor --issue` içinde hatadır.
+  `capability.schema.json` `match.surfaces` bilinen surface enum'unu taşır ve
+  `doctor` enum ile registry'yi senkron denetler.
+
 ## 2.63.0 — 2026-11-09
 
 - **Risk tabanı değişmezi (Epic #290, #327)** — CONTRACT'ta çakışan ikinci

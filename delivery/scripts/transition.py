@@ -17,14 +17,16 @@ from pathlib import Path
 
 import yaml
 
-import approvals
-import context_metrics
-import cycle
-import epic_worktree
-import routing
-
-ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+from kitlib import yamlish  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
+
+import approvals  # noqa: E402
+import context_metrics  # noqa: E402
+import cycle  # noqa: E402
+import epic_worktree  # noqa: E402
+import routing  # noqa: E402
 
 
 def gate_timeout_ms() -> int:
@@ -99,28 +101,15 @@ def labels_of(issue: dict) -> set[str]:
 
 
 def is_epic(issue: dict) -> bool:
-    return bool(re.search(r"```yaml\s+demir-kit-epic\s*\n", issue.get("body") or ""))
+    return routing.is_epic(issue.get("body") or "")
 
 
 def parse_seal(body: str) -> dict:
-    match = re.search(r"```yaml\s+demir-kit\s*\n(.*?)```", body, re.S)
-    if not match:
-        return {}
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return yamlish.parse_block(body, "demir-kit")
 
 
 def epic_children(issue: dict) -> list[int]:
-    match = re.search(r"```yaml\s+demir-kit-epic\s*\n(.*?)```", issue.get("body") or "", re.S)
-    if not match:
-        return []
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return []
+    data = yamlish.parse_block(issue.get("body") or "", "demir-kit-epic")
     children = data.get("children") if isinstance(data, dict) else []
     return [int(item) for item in children or [] if isinstance(item, int)]
 
@@ -130,14 +119,8 @@ def closure_record(issue: dict) -> dict | None:
         [issue.get("body") or ""]
         + [item.get("body") or "" for item in issue.get("comments") or []]
     )
-    blocks = re.findall(r"```yaml\s+demir-kit-closure\s*\n(.*?)```", text, re.S)
-    if not blocks:
-        return None
-    try:
-        data = yaml.safe_load(blocks[-1]) or {}
-    except yaml.YAMLError:
-        return None
-    return data if isinstance(data, dict) else None
+    blocks = yamlish.findall_blocks(text, "demir-kit-closure")
+    return blocks[-1] if blocks else None
 
 
 def current_state(issue: dict, epic: bool) -> str:
@@ -414,6 +397,14 @@ def validate(issue: dict, target: str, args) -> tuple[bool, str]:
         )
         if not acceptance:
             return False, "agent-approved için insan authored demir-kit-accept comment'i gerekli"
+        binding = approvals.approval_binding(
+            issue.get("body") or "",
+            issue.get("comments") or [],
+            issue.get("number") or 0,
+            Path.cwd(),
+        )
+        if binding.get("state") == "mismatch":
+            return False, "onay geçersiz; seal değişti veya taban commit HEAD'in atası değil, yeniden onay gerekli"
         if args.accept and str(args.accept) != acceptance["by"]:
             return False, f"--accept '{args.accept}' insan onayıyla eşleşmiyor"
     elif target == "executing":

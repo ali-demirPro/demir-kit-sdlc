@@ -22,9 +22,8 @@ import sys
 import time
 from pathlib import Path
 
-# Kit root: the directory that holds ``delivery/``. In a vendored product this
-# is ``<product>/<kit root>/`` because the script ships inside the kit copy.
-KIT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib.paths import KIT_ROOT  # noqa: E402
 
 STEP_TIMEOUT = 900
 TEST_ROOT = "delivery/tests"
@@ -160,7 +159,7 @@ def tree_state(project: Path) -> str:
 
 
 def tool_version() -> str:
-    version = Path(__file__).resolve().parents[2] / "VERSION"
+    version = KIT_ROOT / "VERSION"
     try:
         return version.read_text(encoding="utf-8").strip()
     except OSError:

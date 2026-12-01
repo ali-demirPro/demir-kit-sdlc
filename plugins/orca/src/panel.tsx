@@ -29,9 +29,18 @@ import type {
   StatusSnapshot
 } from './protocol'
 import { evalText } from './eval'
+import {
+  fleetLine,
+  groupCountText,
+  groupLeaves,
+  leafGroup,
+  machineryLine,
+  pulseLine,
+  sparkline
+} from './pulse'
 
-/** Dashboard ile aynı pencere: 30 saniyede bir tazele. */
-const REFRESH_MS = 30_000
+/** Panel dakikada bir tazeler; işçi deposu 120 sn'de bir python'a döner (saatte ≤ 30 çağrı). */
+const REFRESH_MS = 60_000
 
 type PanelView =
   | { kind: 'list' }
@@ -126,6 +135,19 @@ function liveText(project: StatusProject): string {
   return `● ${live?.working ?? 0} çalışıyor${idleText} · ${live?.blocked ?? 0} engelli`
 }
 
+/** Depodaki kaydın yaşı: işçi `önbellekten okundu: Ns` uyarısı yazar, panel çözer. Yoksa null. */
+function cacheAgeOf(warnings?: string[]): string | null {
+  if (!Array.isArray(warnings)) return null
+  for (const warning of warnings) {
+    const match =
+      typeof warning === 'string'
+        ? warning.match(/önbellekten okundu: (\d+)s/)
+        : null
+    if (match !== null) return match[1]
+  }
+  return null
+}
+
 /**
  * Odak çözülemezse hiçbir karta "odak" basılmaz; bunun yerine kısa ve nötr
  * bir satır gösterilir. Hata değildir: Orca 1.4.248 bağlamda id/yol taşımaz.
@@ -167,8 +189,11 @@ function epicTitle(epic: StatusEpic): string {
   return `#${epic.number} — ${epic.title ?? ''}`
 }
 
+/** Leaf satırı grup işaretiyle: `✓ bitti`, `▸ devam`, `○ sırada`. */
 function leafTitle(leaf: StatusLeaf): string {
-  return `#${leaf.number} — ${leaf.title ?? ''} · ${leaf.state ?? '-'}`
+  const group = leafGroup(leaf.state)
+  const mark = group === 'bitti' ? '✓' : group === 'devam' ? '▸' : '○'
+  return `${mark} #${leaf.number} — ${leaf.title ?? ''} · ${leaf.state ?? '-'}`
 }
 
 /** Proje kartındaki claim hedefi: ilk `agent-approved` leaf; yoksa null. */
@@ -360,6 +385,16 @@ function EpicDetail({
         </Text>
       )}
 
+      {machineryLine(epic.machinery) !== null && (
+        <Text muted size="xs">
+          {machineryLine(epic.machinery)}
+        </Text>
+      )}
+
+      {groupCountText(epic.leaves) !== null && (
+        <Text muted size="xs">{`leaf: ${groupCountText(epic.leaves)}`}</Text>
+      )}
+
       {checkpoints.length === 0 && (
         <Text muted size="xs">
           checkpoint yok
@@ -428,6 +463,7 @@ function ProjectGroup({
 }) {
   const claimable = claimableLeaf(project)
   const active = isActive(project)
+  const cacheAge = cacheAgeOf(project.warnings)
 
   return (
     <Card title={projectTitle(project)} description={shortPath(project.path)}>
@@ -439,11 +475,27 @@ function ProjectGroup({
             {project.ok ? 'ok' : 'hata'}
           </Badge>
           {project.stale === true && <Badge tone="warning">eski veri</Badge>}
+          {cacheAge !== null && (
+            <Badge tone="neutral">{`önbellek yaşı ${cacheAge}s`}</Badge>
+          )}
           <Badge tone="neutral">{countsText(project)}</Badge>
           {project.counts?.blocked ? (
             <Badge tone="warning">{project.counts.blocked} engel</Badge>
           ) : null}
         </Row>
+
+        {project.ok && (
+          <Row gap="xs" wrap>
+            {pulseLine(project.pulse) !== null ? (
+              <Badge tone="neutral">{pulseLine(project.pulse) ?? ''}</Badge>
+            ) : (
+              <Text muted size="xs">pulse yok</Text>
+            )}
+            {sparkline(project.pulse?.daily ?? []) !== '' && (
+              <Text muted size="xs">{sparkline(project.pulse?.daily ?? [])}</Text>
+            )}
+          </Row>
+        )}
 
         {(project.agents ?? []).length > 0 && (
           <Stack gap="xs">
@@ -483,15 +535,20 @@ function ProjectGroup({
                   <Badge tone="neutral">{`CP ${cpText(epic)}`}</Badge>
                   <Badge tone={gateTone(epic.gate)}>{`gate ${epic.gate ?? '-'}`}</Badge>
                   <Badge tone="neutral">{`risk ${epic.risk ?? '-'}`}</Badge>
+                  {groupCountText(epic.leaves) !== null && (
+                    <Badge tone="neutral">{groupCountText(epic.leaves) ?? ''}</Badge>
+                  )}
                 </Row>
               </ListItem>,
-              ...(epic.leaves ?? []).map((leaf) => (
-                <ListItem
-                  key={`leaf-${project.id}-${leaf.number}`}
-                  title={leafTitle(leaf)}
-                  onPress={() => openWorkspace(project)}
-                />
-              ))
+              ...groupLeaves(epic.leaves).flatMap((bucket) =>
+                bucket.leaves.map((leaf) => (
+                  <ListItem
+                    key={`leaf-${project.id}-${leaf.number}`}
+                    title={leafTitle(leaf)}
+                    onPress={() => openWorkspace(project)}
+                  />
+                ))
+              )
             ])}
           </List>
         )}
@@ -584,6 +641,14 @@ export default function Panel() {
               <Badge tone="accent">{`${data.active?.projects ?? 0} aktif`}</Badge>
             )}
           </Row>
+          {data !== null && fleetLine(data.pulse) !== null && (
+            <Text muted size="xs">
+              {fleetLine(data.pulse)}
+            </Text>
+          )}
+          {data !== null && sparkline(data.pulse?.daily ?? []) !== '' && (
+            <Text size="xs">{sparkline(data.pulse?.daily ?? [])}</Text>
+          )}
         </Stack>
         <Button
           variant="ghost"

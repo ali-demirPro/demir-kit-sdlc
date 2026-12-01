@@ -108,7 +108,10 @@ class UsageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "kit.config.yaml").write_text("kit:\n  root: demir-kit\n")
-            self.assertEqual(usage.project_root(root), root)
+            from kitlib import root as kitroot
+            from kitlib.paths import KIT_ROOT
+
+            self.assertEqual(kitroot.project_root(KIT_ROOT, project=root), root)
 
     def test_render_session_total(self) -> None:
         data = {

@@ -16,7 +16,7 @@ import yaml
 
 from schema_lite import validate_schema
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 AGENTS = ROOT / "delivery" / "agents"
 FINDINGS = ROOT / "delivery" / "findings"
 FINDING_SCHEMA = ROOT / "delivery" / "schemas" / "finding.schema.json"

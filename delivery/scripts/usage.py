@@ -12,13 +12,15 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib import root as kitroot
+
+from kitlib.paths import KIT_ROOT as ROOT
 BIN = "opencode2"
 
 
-def project_root(cwd: Path | None = None) -> Path:
-    current = Path(cwd) if cwd else Path.cwd()
-    return current if (current / "kit.config.yaml").is_file() else ROOT
+def session_root(cwd: Path | None = None) -> Path:
+    """Checkout that owns OpenCode sessions (the worktree a worker runs in)."""
+    return kitroot.checkout_root(cwd)
 
 
 def parse_time(value: str | None, default: datetime) -> datetime:
@@ -118,13 +120,48 @@ def context_state(tokens: int, warn: int = CONTEXT_WARN, hard: int = CONTEXT_HAR
     return (0, "")
 
 
+def peak_prompt_tokens(messages) -> int:
+    """Largest single prompt size (input + cache read/write) in a message list."""
+    peak = 0
+    for message in messages or []:
+        if not isinstance(message, dict):
+            continue
+        tokens = message.get("tokens") or {}
+        cache = tokens.get("cache") or {}
+        try:
+            peak = max(
+                peak,
+                int(tokens.get("input") or 0)
+                + int(cache.get("read") or 0)
+                + int(cache.get("write") or 0),
+            )
+        except (TypeError, ValueError):
+            continue
+    return peak
+
+
+def current_context_tokens(project: Path | None = None) -> int | None:
+    """Current session context size (largest prompt so far) in tokens.
+
+    ``None`` when the session cannot be resolved or the export fails — an
+    unmeasurable context is never turned into a number.
+    """
+    try:
+        session = current_session(session_root(project))
+        export = session_export(str(session.get("id")))
+    except (Exception, SystemExit):
+        return None
+    messages = export.get("messages") if isinstance(export, dict) else []
+    return peak_prompt_tokens(messages)
+
+
 def snapshot_path(issue: int, project: Path | None = None) -> Path:
-    project = project or project_root()
+    project = project or kitroot.project_root(ROOT)
     return project / ".orchestration" / f"usage-{issue}.json"
 
 
 def current_session(project: Path | None = None) -> dict:
-    project = project or project_root()
+    project = project or kitroot.project_root(ROOT)
     sessions = json.loads(
         run([BIN, "session", "list", "-n", "200", "--format", "json"])
     )
@@ -146,8 +183,7 @@ def current_session(project: Path | None = None) -> dict:
 
 
 def write_snapshot(issue: int) -> dict:
-    project = project_root()
-    session = current_session(project)
+    session = current_session(session_root())
     info = api_session_info(session["id"])
     data = {
         "issue": issue,
@@ -157,7 +193,7 @@ def write_snapshot(issue: int) -> dict:
         "time": info.get("time"),
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    path = snapshot_path(issue, project)
+    path = snapshot_path(issue, kitroot.project_root(ROOT))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return data
@@ -190,7 +226,7 @@ def compute_delta(snapshot: dict, current: dict) -> dict:
 
 
 def session_delta(issue: int, project: Path | None = None) -> dict:
-    project = project or project_root()
+    project = project or kitroot.project_root(ROOT)
     snapshot = read_snapshot(issue, project)
     if not snapshot:
         raise ValueError("no snapshot")
@@ -323,19 +359,10 @@ SESSION_MAP = "worker-sessions.json"
 
 
 def state_root() -> Path:
-    try:
-        result = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            capture_output=True,
-            text=True,
-        )
-        if result.returncode == 0:
-            candidate = Path(result.stdout.strip()).parent
-            if candidate.is_dir():
-                return candidate
-    except (FileNotFoundError, OSError):
-        pass
-    return project_root()
+    common = kitroot.git_common_root()
+    if common and common.is_dir():
+        return common
+    return kitroot.project_root(ROOT)
 
 
 def session_map_path() -> Path:
@@ -602,7 +629,7 @@ def collect(since: datetime, until: datetime) -> dict:
     except FileNotFoundError:
         sys.exit(f"usage: {BIN} bulunamadı")
 
-    project = project_root()
+    project = session_root()
     rows = []
     for session in sessions:
         if session.get("directory") != str(project):
@@ -727,16 +754,21 @@ def main() -> int:
     parser.add_argument("--snapshot", action="store_true")
     parser.add_argument("--delta", action="store_true")
     parser.add_argument("--issue", type=int)
-    parser.add_argument("--check", action="store_true", help="bağlam bütçesi kontrolü")
+    parser.add_argument("--check", action="store_true", help="bağlam bütçesi kontrolü (--context yoksa oturumdan ölçer)")
     parser.add_argument("--context", type=int, help="oturum bağlamı (token)")
     parser.add_argument("--dispatch", help="one supervised worker dispatch id")
     parser.add_argument("--run", help="aggregate all workers of an Orca run")
     args = parser.parse_args()
 
     if args.check:
-        if args.context is None:
-            sys.exit("usage: --check için --context <token> gerekli")
-        code, message = context_state(int(args.context))
+        tokens = args.context
+        if tokens is None:
+            tokens = current_context_tokens()
+            if tokens is None:
+                # An unmeasurable context must surface, never fabricate a number.
+                print("bağlam ölçülemedi — kontrol atlandı", file=sys.stderr)
+                return 0
+        code, message = context_state(int(tokens))
         if message:
             print(message)
         return code

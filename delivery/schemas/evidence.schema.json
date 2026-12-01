@@ -33,6 +33,34 @@
     "commit": {
       "type": "string"
     },
+    "approval": {
+      "type": "object",
+      "description": "İnsan onayının seal + taban commit digest'i (geriye dönük uyum: opsiyonel).",
+      "additionalProperties": false,
+      "required": [
+        "binding_sha256",
+        "approved_at",
+        "approved_by"
+      ],
+      "properties": {
+        "binding_sha256": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "binding_base": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        },
+        "approved_at": {
+          "type": "string",
+          "minLength": 10
+        },
+        "approved_by": {
+          "type": "string",
+          "minLength": 2
+        }
+      }
+    },
     "behavior": {
       "type": "object",
       "additionalProperties": false,
@@ -329,13 +357,39 @@
             "enum": [
               "pass",
               "fail",
-              "skip"
+              "skip",
+              "not_run"
             ]
           },
           "note": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "result": {
+                  "const": "not_run"
+                }
+              },
+              "required": [
+                "result"
+              ]
+            },
+            "then": {
+              "required": [
+                "note"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "findings": {
@@ -361,7 +415,32 @@
           "note": {
             "type": "string"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "const": "waived"
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "required": [
+                "note"
+              ],
+              "properties": {
+                "note": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "notes": {

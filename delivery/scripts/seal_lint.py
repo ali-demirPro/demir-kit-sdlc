@@ -18,6 +18,9 @@ from pathlib import Path
 
 import yaml
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib import yamlish  # noqa: E402
+
 VAGUE = {
     "iyi",
     "doğru",
@@ -74,6 +77,9 @@ CASE_MARKERS = (
     "unittest",
     "bash",
     ".sh",
+    ".ts",
+    ".tsx",
+    "orca plugin",
     "npm",
     "swift",
     "go test",
@@ -89,14 +95,7 @@ VAGUE_PATTERN = re.compile(
 
 
 def seal_from_text(text: str) -> dict:
-    match = re.search(r"```yaml\s+demir-kit\s*\n(.*?)```", text, re.S)
-    if not match:
-        return {}
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return yamlish.parse_block(text, "demir-kit")
 
 
 def has_observable(text: str) -> bool:
@@ -225,13 +224,13 @@ def validate_epic_record(
     labels = set(labels)
     if "epic" not in labels:
         return []
-    match = re.search(r"```yaml\s+demir-kit-epic\s*\n(.*?)```", body, re.S)
-    if not match:
+    raw = yamlish.block_text(body, "demir-kit-epic")
+    if raw is None:
         if "```yaml demir-kit-epic" in body:
             return ["epic seal: YAML bloğu kapanmamış"]
         return ["epic seal: `demir-kit-epic` bloğu yok"]
     try:
-        data = yaml.safe_load(match.group(1)) or {}
+        data = yaml.safe_load(raw) or {}
     except yaml.YAMLError as exc:
         return [f"epic seal: YAML geçersiz — {exc}"]
     if not isinstance(data, dict):
@@ -266,13 +265,9 @@ def child_labels_for(repo, body: str, fetch) -> dict[int, list[str] | None] | No
 
     if not repo:
         return None
-    match = re.search(r"```yaml\s+demir-kit-epic\s*\n(.*?)```", body, re.S)
-    if not match:
+    data = yamlish.parse_block(body, "demir-kit-epic")
+    if not data:
         return None
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return {}
     labels: dict[int, list[str] | None] = {}
     for child in data.get("children") or []:
         if not isinstance(child, int):

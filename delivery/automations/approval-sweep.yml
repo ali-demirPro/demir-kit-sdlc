@@ -1,0 +1,16 @@
+# Onay süresi ve vekâlet taraması — varsayılan kapalı.
+name: "demir-kit approval sweep"
+category: "hat-bakimi"
+owner_role: "coo-operator"
+goal: "Yanıt bekleyen düşük/orta riskli onaylarda hattı tıkamadan vekâlet akışını işletmek"
+trigger: "*/30 * * * 1-5"
+timezone: "Europe/Istanbul"
+prompt: >-
+  `python3 demir-kit/delivery/scripts/approval_sweep.py` çalıştır. Süresi dolan
+  düşük/orta riskli onayları vekâlet sınırında işaretle; yüksek veya kritik
+  riskli bekleyenler için kısa Türkçe hatırlatma notu bırak. Kod değiştirme.
+provider: "opencode2"
+model: "deepseek-v4.1-flash"
+effort: "low"
+precheck: "gh issue list --state open --label human-qa --json number -q '.[0].number'"
+reuse_session: false

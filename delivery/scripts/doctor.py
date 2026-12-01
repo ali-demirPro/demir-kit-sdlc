@@ -21,14 +21,17 @@ import approvals as approvals_lib  # noqa: E402
 import capabilities as capabilities_lib  # noqa: E402
 import context_metrics  # noqa: E402
 import delivery_block  # noqa: E402
+import doctor_approval  # noqa: E402
 import doctor_compat  # noqa: E402
 import doctor_local  # noqa: E402
+import doctor_manifest  # noqa: E402
 import doctor_mcp  # noqa: E402
 import doctor_explain  # noqa: E402
 import doctor_skills  # noqa: E402
 import doctor_version  # noqa: E402
 import epic_worktree  # noqa: E402
 import evidence as evidence_lib  # noqa: E402
+import doctor_evidence  # noqa: E402
 from schema_lite import validate_schema  # noqa: E402, F401
 import process_gate  # noqa: E402
 import profiles as profiles_lib  # noqa: E402
@@ -59,17 +62,18 @@ from doctor_surfaces import (  # noqa: E402, F401
     surface_gate_warnings,
 )
 import routing  # noqa: E402
+from kitlib import yamlish  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
 
 try:
     import yaml
 except ImportError:  # pragma: no cover
     sys.exit("doctor: PyYAML required (python3 -m pip install pyyaml)")
-
-ROOT = Path(__file__).resolve().parents[2]
 DELIVERY = ROOT / "delivery"
 
 ERRORS: list[str] = []
 WARNS: list[str] = []
+NOTES: list[str] = []
 CHECKS = 0
 
 CORE_LABELS = {
@@ -170,6 +174,11 @@ def error(msg: str) -> None:
 
 def warn(msg: str) -> None:
     WARNS.append(msg)
+
+
+def note(msg: str) -> None:
+    """Informational line: visible in output, never a strict-mode failure."""
+    NOTES.append(msg)
 
 
 def check(msg: str) -> None:
@@ -372,6 +381,18 @@ def resolve_target(source: Path, target: str) -> Path | None:
     return candidates[0] if candidates else None
 
 
+def _capability_surface_enum(schema: dict) -> list[str] | None:
+    """`match.surfaces.items.enum` — registry ile senkron sabit surface listesi."""
+    try:
+        items = schema["properties"]["capabilities"]["additionalProperties"][
+            "properties"
+        ]["match"]["properties"]["surfaces"]["items"]
+    except (KeyError, TypeError):
+        return None
+    enum = items.get("enum") if isinstance(items, dict) else None
+    return [str(item) for item in enum] if isinstance(enum, list) else None
+
+
 def check_capabilities() -> None:
     check("capabilities")
     registry = load_yaml(DELIVERY / "capabilities" / "registry.yaml")
@@ -387,6 +408,24 @@ def check_capabilities() -> None:
     if matrix_schema:
         for message in validate_schema(matrix, matrix_schema, "role-matrix"):
             error(message)
+
+    # Şema sabit enum taşır; registry yeni bir surface kazanırsa şema da güncellenmeli.
+    declared_surfaces = registry.get("surfaces")
+    if capability_schema and isinstance(declared_surfaces, dict):
+        enum = _capability_surface_enum(capability_schema)
+        if enum is not None:
+            missing = sorted(set(declared_surfaces) - set(enum))
+            extra = sorted(set(enum) - set(declared_surfaces))
+            if missing:
+                error(
+                    "capability.schema.json: match.surfaces enum eksik surface: "
+                    + ", ".join(missing)
+                )
+            if extra:
+                error(
+                    "capability.schema.json: match.surfaces enum tanımsız surface: "
+                    + ", ".join(extra)
+                )
 
     registry_config = load_yaml(DELIVERY / "registry.yaml") or {}
     roles = set(registry_config.get("role_order_default") or []) | {"orchestrator"}
@@ -476,7 +515,7 @@ def check_links() -> None:
     docs = list(DELIVERY.rglob("*.md"))
     skills = skill_dir()
     if skills.is_dir():
-        docs += list(skills.rglob("*.md"))
+        docs += list(doctor_skills.iter_files(skills, "*.md"))
     for extra in ("README.md", "AGENTS.md"):
         path = ROOT / extra
         if path.is_file():
@@ -512,7 +551,7 @@ def check_legacy(verbose: bool) -> None:
             continue
         targets += [
             path
-            for path in root.rglob("*")
+            for path in doctor_skills.iter_files(root)
             if path.is_file() and path.suffix in {".md", ".yaml", ".yml", ".json"}
         ]
     for extra in ("README.md", "AGENTS.md"):
@@ -568,15 +607,14 @@ def check_unsealed_work(root: Path = ROOT) -> None:
     for message in errors: error(message)
     for message in warnings: warn(message)
 
+def check_changelog(root: Path, version: str) -> None:
+    doctor_version.check_changelog(root, version, error, warn)
+
+
 def check_version() -> None:
     check("version")
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    match = re.search(r"^##\s+(\d+\.\d+\.\d+)", changelog, re.M)
-    if not match:
-        error("CHANGELOG.md: sürüm başlığı bulunamadı")
-    elif match.group(1) != version:
-        error(f"VERSION ({version}) ≠ CHANGELOG ({match.group(1)})")
+    doctor_version.check_changelog(ROOT, version, error, warn)
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     if f"**{version}**" not in readme:
         warn(f"README.md sürüm başlığı {version} değil")
@@ -658,7 +696,7 @@ def check_skills() -> None:
     for root in roots:
         if not root.is_dir():
             continue
-        for path in root.rglob("SKILL.md"):
+        for path in doctor_skills.iter_files(root, "SKILL.md"):
             text = path.read_text(encoding="utf-8")
             name = frontmatter_name(text)
             if not name:
@@ -779,12 +817,12 @@ def check_issue_body(
     evidence_text: str | None = None,
 ) -> None:
     check("issue seal")
-    match = re.search(r"```yaml\s+demir-kit\s*\n(.*?)```", body, re.S)
-    if not match:
+    raw = yamlish.block_text(body, "demir-kit")
+    if raw is None:
         error("issue: `yaml demir-kit` bloğu yok")
         return
     try:
-        data = yaml.safe_load(match.group(1)) or {}
+        data = yaml.safe_load(raw) or {}
     except yaml.YAMLError as exc:
         error(f"issue: seal YAML geçersiz — {exc}")
         return
@@ -926,6 +964,14 @@ def check_issue_body(
         | set(path_agents["optional"])
     )
     capability_registry = load_yaml(DELIVERY / "capabilities" / "registry.yaml") or {}
+    declared_surfaces = capability_registry.get("surfaces")
+    if isinstance(declared_surfaces, dict):
+        for surface in data.get("surfaces") or []:
+            if str(surface) not in declared_surfaces:
+                error(
+                    f"issue seal: tanımsız surface '{surface}' — "
+                    "delivery/capabilities/registry.yaml surfaces altına ekle"
+                )
     ecosystem = load_yaml(root / "ecosystem.yaml") or {}
     signals = resolver_lib.scoped_signals(ecosystem, data)
     declared = resolver_lib.load_declared(root)
@@ -1028,11 +1074,11 @@ def check_issue_body(
         evidence: dict[str, dict] = {}
         blocks = [evidence_text] if evidence_text is not None else (comments or [])
         for comment in blocks:
-            block = re.search(r"```yaml\s+demir-kit-evidence\s*\n(.*?)```", comment, re.S)
-            if not block:
+            raw = yamlish.block_text(comment, "demir-kit-evidence")
+            if raw is None:
                 continue
             try:
-                record = yaml.safe_load(block.group(1)) or {}
+                record = yaml.safe_load(raw) or {}
             except yaml.YAMLError as exc:
                 error(f"evidence: YAML geçersiz — {exc}")
                 continue
@@ -1045,6 +1091,8 @@ def check_issue_body(
             if evidence_text is not None and record["cp_id"] not in cp_ids:
                 error(f"evidence: cp_id '{record['cp_id']}' seal'de yok")
             evidence[record["cp_id"]] = record
+
+        doctor_evidence.report_evidence_tests(evidence, note)
 
         if evidence_text is not None:
             if not evidence:
@@ -1222,7 +1270,8 @@ def check_issue_body(
                 if not isinstance(test, dict):
                     error(f"{cp_id}: test öğesi mapping değil")
                     continue
-                if test.get("result") != "pass":
+                result = test.get("result")
+                if result != "pass" and result != "not_run":
                     error(f"{cp_id}: test '{test.get('case')}' pass değil")
             if (
                 risk in {"high", "critical"}
@@ -1340,7 +1389,9 @@ def check_issue(
     evidence_text = normalize_evidence_text(
         evidence_file.read_text(encoding="utf-8") if evidence_file else None
     )
-    if re.search(r"```yaml\s+demir-kit\s*\n", body):
+    for message in doctor_approval.check_issue_extras(number, body, comments, root, evidence_text):
+        error(message)
+    if yamlish.has_block(body, "demir-kit"):
         check_issue_body(
             body,
             labels,
@@ -1359,11 +1410,11 @@ def check_issue(
     )
     for message in seal_lint.validate_epic_record(body, labels, child_labels):
         error(f"issue #{number}: {message}")
-    epic_block = re.search(r"```yaml\s+demir-kit-epic\s*\n(.*?)```", body, re.S)
-    if epic_block:
+    epic_raw = yamlish.block_text(body, "demir-kit-epic")
+    if epic_raw is not None:
         schema = load_json(DELIVERY / "schemas" / "epic.schema.json")
         try:
-            record = yaml.safe_load(epic_block.group(1)) or {}
+            record = yaml.safe_load(epic_raw) or {}
         except yaml.YAMLError as exc:
             error(f"issue #{number}: epic YAML geçersiz — {exc}")
             record = None
@@ -1371,34 +1422,20 @@ def check_issue(
             for message in validate_schema(record, schema, "epic"):
                 error(message)
 
-    timeout_blocks = re.findall(
-        r"```yaml\s+demir-kit-accept\s*\n(.*?)```",
-        "\n".join([payload.get("body", "")] + bodies),
-        re.S,
-    )
-    for raw in timeout_blocks:
-        try:
-            record = yaml.safe_load(raw) or {}
-        except yaml.YAMLError:
-            continue
-        if isinstance(record, dict) and record.get("via") == "timeout":
+    combined = "\n".join([payload.get("body", "")] + bodies)
+    for record in yamlish.findall_blocks(combined, "demir-kit-accept"):
+        if record.get("via") == "timeout":
             if not str(record.get("note") or "").strip():
                 error(f"issue #{number}: via timeout onayı notesuz")
 
-    closure_blocks = re.findall(
-        r"```yaml\s+demir-kit-closure\s*\n(.*?)```",
-        "\n".join([payload.get("body", "")] + bodies),
-        re.S,
-    )
+    closure_blocks = yamlish.findall_blocks(combined, "demir-kit-closure")
+    if yamlish.has_block(combined, "demir-kit-closure") and not closure_blocks:
+        error(f"issue #{number}: closure blok mapping değil")
     if "epic-done" in labels and not closure_blocks:
         error(f"issue #{number}: epic-done ama closure bloğu yok")
     if closure_blocks:
         schema = load_json(DELIVERY / "schemas" / "closure.schema.json")
-        try:
-            record = yaml.safe_load(closure_blocks[-1]) or {}
-        except yaml.YAMLError as exc:
-            error(f"issue #{number}: closure YAML geçersiz — {exc}")
-            record = None
+        record = closure_blocks[-1]
         if not isinstance(record, dict):
             error(f"issue #{number}: closure blok mapping değil")
         else:
@@ -1415,23 +1452,15 @@ def check_issue(
                 )
 
     if "epic-done" in actual_labels:
-        epic_record = None
-        if epic_block:
-            try:
-                epic_record = yaml.safe_load(epic_block.group(1)) or {}
-            except yaml.YAMLError:
-                epic_record = None
+        epic_record = (
+            yamlish.parse_block(body, "demir-kit-epic") if epic_raw is not None else {}
+        )
         children = [
             int(item)
             for item in (epic_record or {}).get("children") or []
             if isinstance(item, int)
         ]
-        closure_value = None
-        if closure_blocks:
-            try:
-                closure_value = yaml.safe_load(closure_blocks[-1]) or {}
-            except yaml.YAMLError:
-                closure_value = None
+        closure_value = closure_blocks[-1] if closure_blocks else None
         metrics = (
             closure_value.get("metrics")
             if isinstance(closure_value, dict)
@@ -1455,23 +1484,7 @@ def check_issue(
             )
 
 def check_installed_skills(root: Path = ROOT) -> None:
-    """`install.sh` kopyaları kaynaktan geride kalırsa uyar."""
-    check("installed skills")
-    installed = root / ".agents" / "skills"
-    source = root / "skills"
-    if not installed.is_dir() or not source.is_dir():
-        return
-    stale: list[str] = []
-    for entry in sorted(installed.iterdir()):
-        src = source / entry.name / "SKILL.md"
-        copy = entry / "SKILL.md"
-        if src.is_file() and copy.is_file() and src.read_bytes() != copy.read_bytes():
-            stale.append(entry.name)
-    if stale:
-        warn(
-            "kurulu skill kopyası kaynaktan farklı: "
-            f"{', '.join(stale)} — './install.sh' ile tazele"
-        )
+    doctor_local.check_installed_skills(root, check, warn)
 
 
 def check_worktree_management(root: Path = ROOT) -> None:
@@ -1601,6 +1614,11 @@ def check_product(root: Path) -> None:
             f"kit pin doğrulanamadı ({pin_detail}) — "
             f"'git -C {kit_root} fetch origin main' sonrası tekrar çalıştır"
         )
+    elif pin_state == "ok":
+        print(f"kit pin: commit ok ({pin_detail[:7]})")
+    else:
+        print("kit pin: commit not_run (kit bir git checkout değil)")
+    doctor_manifest.report(root / kit_root, error, warn)
 
     factory = config.get("factory") or {}
     app_paths = factory.get("app_paths") or ["src", "app", "lib"]
@@ -1820,14 +1838,14 @@ def main() -> int:
             evidence_file=args.evidence,
         )
     if args.body:
-        check_issue_body(
-            args.body.read_text(encoding="utf-8"), [], None, checkpoint=args.checkpoint
-        )
+        check_issue_body(args.body.read_text(encoding="utf-8"), [], None, checkpoint=args.checkpoint)
 
     for item in ERRORS:
         print(f"[fail] {item}")
     for item in WARNS:
         print(f"[warn] {item}")
+    for item in NOTES:
+        print(f"[note] {item}")
 
     failed = bool(ERRORS) or (args.strict and bool(WARNS))
     print(

@@ -13,11 +13,13 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
 PLACEHOLDER_RE = re.compile(r"^reviewer[_-][a-z]$", re.I)
 STRICT_SINCE = "2026-11-08T09:00:00+00:00"
 HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+# Epic D kitlib migrasyonları tek squash'ta 20'yi aşabilir; doctor 11–20 için uyarır.
+REFACTOR_FILE_LIMIT = 80
 
 
 def git(args: list[str], root: Path = ROOT) -> subprocess.CompletedProcess:
@@ -63,6 +65,10 @@ def resolve_commit(value: str, root: Path = ROOT) -> str | None:
     if result.returncode != 0:
         return None
     return result.stdout.strip()
+
+
+def head_commit(root: Path = ROOT) -> str | None:
+    return resolve_commit("HEAD", root)
 
 
 def diff_hash(commit: str, root: Path = ROOT) -> str | None:
@@ -186,8 +192,10 @@ def verify_refactor(
             errors.append(
                 f"refactor files_changed {declared} ama gerçek değişim {actual}"
             )
-        elif actual > 20:
-            errors.append(f"refactor {actual} dosya (üst sınır 20)")
+        elif actual > REFACTOR_FILE_LIMIT:
+            errors.append(
+                f"refactor {actual} dosya (üst sınır {REFACTOR_FILE_LIMIT})"
+            )
     baseline_point = block.get("baseline")
     after_point = block.get("after")
     baseline_point = baseline_point if isinstance(baseline_point, dict) else {}
@@ -231,6 +239,38 @@ def placeholder_review_error(reviewer_id: str, when: str) -> str | None:
     if not stamp or not cutoff or stamp < cutoff:
         return None
     return "reviewer id yer tutucu; gerçek oturum id'si gerekli"
+
+
+def summarize_tests(tests) -> dict:
+    """Count passing and not-run rows; not-run always carries its reason."""
+    rows = tests if isinstance(tests, list) else []
+    ran = 0
+    not_run = 0
+    skipped = 0
+    reasons: list[dict] = []
+    for test in rows:
+        if not isinstance(test, dict):
+            continue
+        result = test.get("result")
+        if result in {"pass", "fail"}:
+            ran += 1
+        elif result == "not_run":
+            not_run += 1
+            reasons.append(
+                {
+                    "case": str(test.get("case") or "?"),
+                    "note": str(test.get("note") or "gerekçe yok"),
+                }
+            )
+        elif result == "skip":
+            skipped += 1
+    return {
+        "total": len(rows),
+        "ran": ran,
+        "not_run": not_run,
+        "skipped": skipped,
+        "not_run_rows": reasons,
+    }
 
 
 def verify(

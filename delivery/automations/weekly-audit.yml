@@ -1,5 +1,8 @@
 # Haftalık filo denetimi — varsayılan kapalı.
 name: "demir-kit weekly audit"
+category: "maliyet-ve-verimlilik"
+owner_role: "cfo-auditor"
+goal: "Tüm projelerde harcanan zamanı, maliyeti ve asılı oturumları raporlamak"
 trigger: "0 8 * * 1"
 timezone: "Europe/Istanbul"
 prompt: >-
@@ -7,5 +10,7 @@ prompt: >-
   bir Türkçe özetle epic panosuna yaz. Yalnız okuma yap; dosya silme, kod
   değiştirme, issue kapatma yok.
 provider: "opencode2"
+model: "deepseek-v4.1-flash"
+effort: "low"
 precheck: "python3 demir-kit/delivery/scripts/audit.py --days 1 --json"
 reuse_session: false

@@ -22,6 +22,9 @@ SCRIPTS = ROOT / "delivery" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 
 import context_metrics  # noqa: E402
+import cp_close  # noqa: E402
+import doctor  # noqa: E402
+import review_record  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("brief", SCRIPTS / "brief.py")
 brief = importlib.util.module_from_spec(spec)
@@ -355,8 +358,26 @@ class ConfigTests(unittest.TestCase):
             with patch.object(
                 brief.context_metrics, "storage_root", return_value=main
             ), patch.object(brief.routing, "project_root", return_value=worktree):
+                index = Path(main_dir) / "index.yaml"
+                index.write_text(
+                    yaml.safe_dump(
+                        {
+                            "version": 1,
+                            "entries": [
+                                {
+                                    "surface": "kit.docs",
+                                    "path": "delivery/policies/context-budget.md",
+                                    "tags": ["context"],
+                                    "weight": 6,
+                                }
+                            ],
+                        },
+                        sort_keys=False,
+                    ),
+                    encoding="utf-8",
+                )
                 code, out, err = self.run_brief(
-                    ["321", "--cp", "CP-1"], set_context_root=False
+                    ["321", "--cp", "CP-1"], index_path=index, set_context_root=False
                 )
             self.assertEqual(code, 0, err)
             self.assertIn("CP brief — CP-1", out)
@@ -456,7 +477,8 @@ class CpBriefTests(unittest.TestCase):
         self.assertIn("delivery/scripts/brief.py", text)
         self.assertIn("gate.sh --issue 142 --checkpoint CP-1", text)
         self.assertIn("demir-kit-evidence", text)
-        self.assertIn("tamamını okuma", text)
+        self.assertIn("okuma sınırı", text)
+        self.assertIn("path#section", text)
 
     def test_prefix_uses_vendored_gate(self) -> None:
         text = brief.render_cp_brief(
@@ -1263,8 +1285,6 @@ class FrequencyTests(unittest.TestCase):
                 "doctor.py",
                 "guard.sh",
                 "transition.sh",
-                "verify.py",
-                "adopt.py",
             )
         ]
         frequency_rows = [
@@ -1440,6 +1460,866 @@ class FrequencyTests(unittest.TestCase):
         self.assertIn("bilinmeyen anahtar: extra", text)
         self.assertIn("ratio 0..1", text)
         self.assertIn("used selected'dan büyük olamaz", text)
+
+
+class PreviousRejectionTests(unittest.TestCase):
+    """CP-1 (issue 335): son ret kaydı sonraki CP brief'ine taşınır."""
+
+    STAMP = "2026-11-09T10:00:00Z"
+    SOURCE = "https://github.com/x/y/issues/335#issuecomment-1"
+    REASON = "AR-1: Ret gerekçesi brief'e taşınmıyor"
+
+    def _budget_fixture_index(self, directory: str) -> Path:
+        """Fixture route index with a single retrieved entry (5 dosya bütçesi)."""
+        path = Path(directory) / "index.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                {
+                    "version": 1,
+                    "entries": [
+                        {
+                            "surface": "kit.docs",
+                            "path": "delivery/policies/context-budget.md",
+                            "tags": ["context"],
+                            "weight": 6,
+                        }
+                    ],
+                },
+                sort_keys=False,
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def rejection_comment(
+        self,
+        status: str = "fail",
+        comment_id: int = 1,
+        body: str | None = None,
+    ) -> dict:
+        if body is None:
+            body = (
+                "## CP-1 kanıtı\n\n```yaml demir-kit-evidence\n"
+                + yaml.safe_dump(
+                    {
+                        "demir_kit_version": "2",
+                        "cp_id": "CP-1",
+                        "issue": 335,
+                        "agent": "developer",
+                        "behavior": {"command": "x", "exit_code": 1},
+                        "reviews": {
+                            "adversarial": {"reviewer_a": "revise_required"},
+                            "risk": "low",
+                        },
+                        "tests": [{"case": "T-1", "result": "fail"}],
+                        "findings": [
+                            {
+                                "id": "AR-1",
+                                "status": "open",
+                                "note": "Ret gerekçesi brief'e taşınmıyor",
+                            }
+                        ],
+                        "status": status,
+                    },
+                    sort_keys=False,
+                )
+                + "```\n"
+            )
+        return {
+            "id": comment_id,
+            "html_url": (
+                "https://github.com/x/y/issues/335"
+                f"#issuecomment-{comment_id}"
+            ),
+            "created_at": self.STAMP,
+            "body": body,
+        }
+
+    def accept_comment(
+        self, decision: str, comment_id: int = 9, binding_base: str = "41b5007"
+    ) -> dict:
+        return {
+            "id": comment_id,
+            "html_url": (
+                "https://github.com/x/y/issues/335"
+                f"#issuecomment-{comment_id}"
+            ),
+            "created_at": self.STAMP,
+            "body": (
+                "```yaml demir-kit-accept\n"
+                + yaml.safe_dump(
+                    {
+                        "issue": 335,
+                        "by": "ali-demirPro",
+                        "decision": decision,
+                        "binding_base": binding_base,
+                        "note": "Ret: kapsam dışına çıktı",
+                    },
+                    sort_keys=False,
+                )
+                + "```\n"
+            ),
+        }
+
+    def review_comment(
+        self,
+        verdict: str = "revise_required",
+        findings: list[dict] | None = None,
+        cp: str = "CP-1",
+        comment_id: int = 11,
+        commit: str = "41b5007",
+        reviewer: str = "adversarial-a",
+    ) -> dict:
+        record = review_record.build_record(
+            335, cp, verdict, commit, reviewer, findings or []
+        )
+        return {
+            "id": comment_id,
+            "html_url": (
+                "https://github.com/x/y/issues/335"
+                f"#issuecomment-{comment_id}"
+            ),
+            "created_at": self.STAMP,
+            "body": review_record.comment_body(record),
+        }
+
+    def run_brief(
+        self,
+        argv: list[str],
+        comments: list[dict],
+        comments_error: Exception | None = None,
+    ):
+        issue = json.dumps(
+            {"title": "config", "body": config_body(), "labels": []}
+        )
+        comments_payload = json.dumps(comments)
+
+        def fake_gh(args):
+            if any("/comments" in str(part) for part in args):
+                if comments_error is not None:
+                    raise comments_error
+                return comments_payload
+            return issue
+
+        out = io.StringIO()
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as runtime, patch.dict(
+            os.environ, {"DEMIR_KIT_CONTEXT_ROOT": runtime}
+        ), patch.object(brief, "repo_name", return_value="x/y"), patch.object(
+            brief, "gh", side_effect=fake_gh
+        ), patch.object(
+            brief, "index_file",
+            return_value=self._budget_fixture_index(runtime),
+        ), patch.object(
+            sys, "argv", ["brief.py", *argv]
+        ), contextlib.redirect_stdout(
+            out
+        ), contextlib.redirect_stderr(
+            err
+        ):
+            code = brief.main()
+        return code, out.getvalue(), err.getvalue()
+
+    def test_last_rejection_reaches_cp_brief(self) -> None:
+        """T-1: karar, zaman, gerekçe ve kaynak satırları yazılır."""
+        code, out, err = self.run_brief(
+            ["335", "--cp", "CP-1"], [self.rejection_comment()]
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("Önceki ret:", out)
+        self.assertIn("- Karar: fail", out)
+        self.assertIn(f"- Zaman: {self.STAMP}", out)
+        self.assertIn(f"- Gerekçe: {self.REASON}", out)
+        self.assertIn(f"- Kaynak: {self.SOURCE}", out)
+        # Bölüm kapsamdan hemen sonra, AC listesinden önce gelir.
+        self.assertLess(out.index("Önceki ret:"), out.index("AC (bu CP)"))
+
+    def test_latest_rejection_wins(self) -> None:
+        """T-1: en son kayıt seçilir; reddedilen kabul de ret sayılır."""
+        comments = [
+            self.rejection_comment(comment_id=1),
+            self.accept_comment("rejected", comment_id=9),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertIn("- Karar: rejected", out)
+        self.assertIn("- Gerekçe: Ret: kapsam dışına çıktı", out)
+        self.assertIn("issuecomment-9", out)
+        self.assertNotIn(self.REASON, out)
+
+    def test_no_rejection_keeps_output_unchanged(self) -> None:
+        """T-2: ret yokken bölüm çıkmaz; temiz issue'yla aynı çıktı.
+
+        Baseline aynı issue'nun ret kaydından değil, hiç yorumu olmayan ayrı
+        bir issue'dan gelir; böylece test kendi ürettiği kaydı baz almaz.
+        """
+        history = [
+            self.accept_comment("accepted", comment_id=2),
+            {
+                "id": 3,
+                "html_url": "https://github.com/x/y/issues/335#issuecomment-3",
+                "created_at": self.STAMP,
+                "body": "run transition: `run-1`\nfrom: intake\nto: agent-approved",
+            },
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], history)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Önceki ret", out)
+
+        clean_code, clean_out, clean_err = self.run_brief(
+            ["335", "--cp", "CP-1"], []
+        )
+        self.assertEqual(clean_code, 0, clean_err)
+        self.assertEqual(out, clean_out)
+
+        other_code, other_out, other_err = self.run_brief(
+            ["340", "--cp", "CP-1"], []
+        )
+        self.assertEqual(other_code, 0, other_err)
+        self.assertEqual(
+            out.replace("335", "ISSUE"),
+            other_out.replace("340", "ISSUE"),
+        )
+
+        json_code, json_out, json_err = self.run_brief(
+            ["335", "--cp", "CP-1", "--json"], history
+        )
+        self.assertEqual(json_code, 0, json_err)
+        self.assertNotIn("previous_rejection", json.loads(json_out))
+
+        plain_code, plain_out, plain_err = self.run_brief(["335"], history)
+        self.assertEqual(plain_code, 0, plain_err)
+        self.assertNotIn("Önceki ret", plain_out)
+
+    def test_review_record_reaches_brief(self) -> None:
+        """AC-1/AC-3: gerçek `demir-kit-review` yorumu ret kaynağıdır.
+
+        Kayıt review_record.py ile üretilir; yalnız `open` bulgular gerekçeye
+        girer ve blocking olan önce gelir.
+        """
+        findings = [
+            {
+                "id": "AR-1",
+                "severity": "blocking",
+                "status": "open",
+                "note": "Kit'te hiçbir yazıcı ret kaydı üretmiyor",
+            },
+            {
+                "id": "AR-2",
+                "severity": "nit",
+                "status": "fixed",
+                "note": "Düzeltilen bulgu gerekçeye girmemeli",
+            },
+            {
+                "id": "NIT-1",
+                "severity": "nit",
+                "status": "open",
+                "note": "T-2 kendi kaydını baz alıyor",
+            },
+        ]
+        comment = self.review_comment(findings=findings)
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], [comment])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Önceki ret:", out)
+        self.assertIn("- Karar: revise_required", out)
+        self.assertIn("- Gerekçe: AR-1:", out)
+        self.assertNotIn("AR-2", out)
+        self.assertLess(out.index("AR-1:"), out.index("NIT-1:"))
+
+        json_code, json_out, json_err = self.run_brief(
+            ["335", "--cp", "CP-1", "--json"], [comment]
+        )
+        self.assertEqual(json_code, 0, json_err)
+        record = json.loads(json_out)["previous_rejection"]
+        self.assertEqual(record["decision"], "revise_required")
+        self.assertEqual(record["cp_id"], "CP-1")
+        self.assertEqual(
+            record["reason"],
+            "AR-1: Kit'te hiçbir yazıcı ret kaydı üretmiyor; "
+            "NIT-1: T-2 kendi kaydını baz alıyor",
+        )
+
+    def test_approved_review_resolves_old_rejection(self) -> None:
+        """NIT: sonraki approved review eski redi çözer."""
+        comments = [
+            self.review_comment(comment_id=11),
+            self.review_comment(verdict="approved", comment_id=12),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Önceki ret", out)
+
+    def test_other_reviewer_approval_does_not_resolve(self) -> None:
+        """Blocking A: B'nin onayı A'nın redini silmez; A'nın onayı çözer.
+
+        Yorum sırası belirler: A `aaaaaaa`'yı reddeder (id 11), B daha yeni
+        `bbbbbbb`'yi onaylar (id 12): ret açık kalır. Sonra A daha yeni
+        `ccccccc`'yi onaylar (id 13): ret kapanır. Sahte sha'lar bilinçli;
+        çözüm commit ancestry'sine bakmamalı.
+        """
+        finding = {
+            "id": "AR-1",
+            "severity": "blocking",
+            "status": "open",
+            "note": "Ret kaydı ayrıştırılmıyor",
+        }
+        comments = [
+            self.review_comment(
+                comment_id=11,
+                commit="aaaaaaa",
+                reviewer="adversarial-a",
+                findings=[finding],
+            ),
+            self.review_comment(
+                verdict="approved",
+                comment_id=12,
+                commit="bbbbbbb",
+                reviewer="adversarial-b",
+            ),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Önceki ret:", out)
+        self.assertIn("- Karar: revise_required", out)
+        self.assertIn("AR-1: Ret kaydı ayrıştırılmıyor", out)
+
+        comments.append(
+            self.review_comment(
+                verdict="approved",
+                comment_id=13,
+                commit="ccccccc",
+                reviewer="adversarial-a",
+            )
+        )
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Önceki ret", out)
+
+    def test_resolution_follows_comment_id_not_list_order(self) -> None:
+        """Ret çözümü comment id sırasına bağlı; liste sırasına değil."""
+        comments = [
+            self.review_comment(
+                verdict="approved",
+                comment_id=13,
+                commit="ccccccc",
+                reviewer="adversarial-a",
+            ),
+            self.review_comment(
+                comment_id=11,
+                commit="aaaaaaa",
+                reviewer="adversarial-a",
+            ),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Önceki ret", out)
+
+    def test_older_approval_does_not_resolve_newer_rejection(self) -> None:
+        """Daha eski comment id'li onay sonraki redi çözmez."""
+        comments = [
+            self.review_comment(
+                verdict="approved",
+                comment_id=11,
+                commit="aaaaaaa",
+                reviewer="adversarial-a",
+            ),
+            self.review_comment(
+                comment_id=12,
+                commit="bbbbbbb",
+                reviewer="adversarial-a",
+            ),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Önceki ret:", out)
+        self.assertIn("- Karar: revise_required", out)
+
+    def test_one_reviewer_approval_leaves_co_reviewer_rejection_open(self) -> None:
+        """Tur içi çoğunluk yok: A onaylasa da B'nin reddi açık kalır."""
+        comments = [
+            self.review_comment(
+                comment_id=11, commit="5c8143e", reviewer="adversarial-a"
+            ),
+            self.review_comment(
+                comment_id=12, commit="5c8143e", reviewer="adversarial-b"
+            ),
+            self.review_comment(
+                verdict="approved",
+                comment_id=13,
+                commit="41b5007",
+                reviewer="adversarial-a",
+            ),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Önceki ret:", out)
+        self.assertIn("- Karar: revise_required", out)
+
+    def test_accepted_accept_resolves_old_rejection(self) -> None:
+        """NIT: sonraki accepted kabul kaydı eski redi çözer."""
+        comments = [
+            self.review_comment(comment_id=11),
+            self.accept_comment("accepted", comment_id=12),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("Önceki ret", out)
+
+    def test_other_cp_approval_does_not_resolve(self) -> None:
+        """NIT: başka CP'nin onayı bu CP'nin redini çözmez."""
+        comments = [
+            self.review_comment(comment_id=11, cp="CP-1"),
+            self.review_comment(verdict="approved", comment_id=12, cp="CP-2"),
+        ]
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], comments)
+        self.assertEqual(code, 0, err)
+        self.assertIn("Önceki ret:", out)
+        self.assertIn("- Karar: revise_required", out)
+
+    def test_json_carries_the_same_rejection(self) -> None:
+        """T-3: `--json` aynı ret alanını taşır."""
+        comments = [self.rejection_comment()]
+        _, plain, _ = self.run_brief(["335", "--cp", "CP-1"], comments)
+        code, out, err = self.run_brief(["335", "--cp", "CP-1", "--json"], comments)
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        record = payload["previous_rejection"]
+        self.assertEqual(record["decision"], "fail")
+        self.assertEqual(record["at"], self.STAMP)
+        self.assertEqual(record["reason"], self.REASON)
+        self.assertEqual(record["source"], self.SOURCE)
+        self.assertEqual(record["cp_id"], "CP-1")
+        self.assertIn("Önceki ret:", payload["brief"])
+        for line in (
+            f"- Karar: {record['decision']}",
+            f"- Zaman: {record['at']}",
+            f"- Gerekçe: {record['reason']}",
+            f"- Kaynak: {record['source']}",
+        ):
+            self.assertIn(line, plain)
+
+        plain_json_code, plain_json_out, plain_json_err = self.run_brief(
+            ["335", "--json"], comments
+        )
+        self.assertEqual(plain_json_code, 0, plain_json_err)
+        self.assertEqual(
+            json.loads(plain_json_out)["previous_rejection"], record
+        )
+
+    def evidence_record(self, body: str) -> dict:
+        from kitlib import yamlish
+
+        record = yamlish.parse_block(body, "demir-kit-evidence")
+        self.assertTrue(record)
+        return record
+
+    def schema_errors(self, record: dict) -> list[str]:
+        schema = json.loads(
+            (ROOT / "delivery" / "schemas" / "evidence.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        return doctor.validate_schema(record, schema)
+
+    def test_rejection_fixture_is_schema_valid(self) -> None:
+        """T-1 fixture'ı şemanın kabul ettiği `status: fail` kaydıdır.
+
+        Şema `status` için yalnız `pass|fail` tanır; `revise_required` kaydı
+        gerçek bir yorum gövdesinde şema dışı kalıyordu (review blocking).
+        """
+        record = self.evidence_record(self.rejection_comment()["body"])
+        self.assertEqual(record["status"], "fail")
+        self.assertEqual(record["findings"][0]["status"], "open")
+        self.assertEqual(self.schema_errors(record), [])
+
+    def fail_record(self) -> dict:
+        """Şema-geçerli ret kaydı: kapı düştü, açık bulgular var."""
+        return {
+            "demir_kit_version": "2",
+            "cp_id": "CP-1",
+            "issue": 335,
+            "agent": "developer",
+            "commit": "5c8143e",
+            "behavior": {
+                "command": (
+                    "./delivery/scripts/gate.sh --issue 335 --checkpoint CP-1"
+                ),
+                "exit_code": 1,
+                "checkpoint": "CP-1",
+            },
+            "reviews": {
+                "adversarial": {"reviewer_a": "revise_required"},
+                "risk": "low",
+            },
+            "tests": [{"case": "T-1", "result": "fail"}],
+            "findings": [
+                {
+                    "id": "AR-2",
+                    "status": "fixed",
+                    "note": "Düzeltilen bulgu gerekçeye girmemeli",
+                },
+                {
+                    "id": "NIT-1",
+                    "status": "open",
+                    "note": "gh yokken brief çöküyor",
+                },
+                {
+                    "id": "AR-1",
+                    "status": "open",
+                    "note": "Blocking — parser şema-geçerli ret kaydını görmüyor",
+                },
+            ],
+            "status": "fail",
+        }
+
+    def test_real_fail_comment_reaches_brief(self) -> None:
+        """AC-1/AC-3: gerçek yorum gövdesi (`status: fail`) brief'e girer.
+
+        Gövde `cp_close.comment_body` ile üretilir: issue'ya yazılan biçimin
+        aynısı. Karar, zaman, gerekçe ve kaynak brief'te; `--json` aynı kaydı
+        taşır. Yalnız `open` bulgular gerekçe olur, blocking önce gelir.
+        """
+        record = self.fail_record()
+        self.assertEqual(self.schema_errors(record), [])
+        comment = {
+            "id": 5,
+            "html_url": "https://github.com/x/y/issues/335#issuecomment-5",
+            "created_at": self.STAMP,
+            "body": cp_close.comment_body(record),
+        }
+
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], [comment])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Önceki ret:", out)
+        self.assertIn("- Karar: fail", out)
+        self.assertIn(f"- Zaman: {self.STAMP}", out)
+        self.assertIn("- Kaynak: https://github.com/x/y/issues/335#issuecomment-5", out)
+        self.assertIn(
+            "AR-1: Blocking — parser şema-geçerli ret kaydını görmüyor", out
+        )
+        self.assertNotIn("AR-2", out)
+        self.assertLess(out.index("AR-1:"), out.index("NIT-1:"))
+
+        json_code, json_out, json_err = self.run_brief(
+            ["335", "--cp", "CP-1", "--json"], [comment]
+        )
+        self.assertEqual(json_code, 0, json_err)
+        payload = json.loads(json_out)
+        self.assertEqual(payload["previous_rejection"]["decision"], "fail")
+        self.assertEqual(payload["previous_rejection"]["cp_id"], "CP-1")
+        self.assertEqual(
+            payload["previous_rejection"]["reason"],
+            "AR-1: Blocking — parser şema-geçerli ret kaydını görmüyor; "
+            "NIT-1: gh yokken brief çöküyor",
+        )
+        self.assertIn("Önceki ret:", payload["brief"])
+
+    def test_multiline_notes_are_flattened_and_capped(self) -> None:
+        """NIT-2: çok satırlı `notes` tek satıra iner ve ~500 karakterde kesilir."""
+        record = self.fail_record()
+        record["notes"] = "İlk satır\r\nİkinci satır\n\n" + ("gerekçe " * 120)
+        comment = {
+            "id": 6,
+            "html_url": "https://github.com/x/y/issues/335#issuecomment-6",
+            "created_at": self.STAMP,
+            "body": cp_close.comment_body(record),
+        }
+        parsed = brief.comment_rejection(comment)
+        self.assertIsNotNone(parsed)
+        reason = parsed["reason"]
+        self.assertNotIn("\n", reason)
+        self.assertNotIn("\r", reason)
+        self.assertIn("İlk satır İkinci satır", reason)
+        self.assertLessEqual(len(reason), brief.REASON_LIMIT)
+        self.assertTrue(reason.endswith("…"))
+
+        code, out, err = self.run_brief(["335", "--cp", "CP-1"], [comment])
+        self.assertEqual(code, 0, err)
+        reason_line = next(
+            line for line in out.splitlines() if line.startswith("- Gerekçe: ")
+        )
+        self.assertLessEqual(
+            len(reason_line) - len("- Gerekçe: "), brief.REASON_LIMIT
+        )
+
+    def test_fixed_findings_are_not_a_reason(self) -> None:
+        """NIT-3: fallback gerekçeye yalnız `open` bulgular girer."""
+        record = self.fail_record()
+        record["findings"] = [
+            {"id": "AR-2", "status": "fixed", "note": "kapandı"},
+            {"id": "AR-3", "status": "waived", "note": "vazgeçildi"},
+        ]
+        comment = {
+            "id": 7,
+            "html_url": "https://github.com/x/y/issues/335#issuecomment-7",
+            "created_at": self.STAMP,
+            "body": cp_close.comment_body(record),
+        }
+        parsed = brief.comment_rejection(comment)
+        self.assertIsNotNone(parsed)
+        self.assertNotIn("AR-2", parsed["reason"])
+        self.assertNotIn("AR-3", parsed["reason"])
+        # Açık bulgu yoksa ret kaydı yine görünür; gerekçe verdict'ten gelir.
+        self.assertIn("adversarial.reviewer_a", parsed["reason"])
+
+    def test_missing_gh_keeps_brief_without_rejection(self) -> None:
+        """NIT-1: gh yoksa/patlarsa brief ret bölümü olmadan çalışır."""
+        for error in (FileNotFoundError("gh"), OSError("boom"), SystemExit(1)):
+            with self.subTest(error=type(error).__name__):
+                code, out, err = self.run_brief(
+                    ["335", "--cp", "CP-1"], [], comments_error=error
+                )
+                self.assertEqual(code, 0, err)
+                self.assertIn("## CP brief — CP-1", out)
+                self.assertNotIn("Önceki ret", out)
+
+        def missing_gh(args):
+            raise FileNotFoundError("gh")
+
+        self.assertEqual(brief.issue_comments("x/y", 335, fetch=missing_gh), [])
+        self.assertIsNone(brief.previous_rejection([]))
+
+
+class RouteBudgetTests(unittest.TestCase):
+    """Route 5 dosya sert bütçesi + bölüm hedefleri (issue 369, CP-1)."""
+
+    SIX_RETRIEVED = [
+        ("delivery/policies/context-budget.md", 6),
+        ("delivery/CONTRACT.md", 2),
+        ("delivery/policies/quality-gates.md", 2),
+        ("delivery/protocol/seal.md", 4),
+        ("skills/work-package/SKILL.md", 4),
+        ("delivery/plans/P2.yaml", 2),
+    ]
+
+    BUDGET_SEAL = {
+        "demir_kit_version": "2",
+        "epic": 362,
+        "entry": {"kind": "refactor"},
+        "factory": {"profile": "kit-internal"},
+        "intent": "okuma bütçesi",
+        "surfaces": ["kit.docs"],
+        "reference": {"paths": []},
+        "acceptance_criteria": [{"id": "AC-2", "text": "bütçe"}],
+        "risk": {"level": "medium"},
+        "tests_plan": [
+            {
+                "checkpoint_id": "CP-1",
+                "cases": [
+                    {
+                        "id": "T-2",
+                        "ac": "AC-2",
+                        "text": "bütçe",
+                        "check": "unit",
+                    }
+                ],
+            }
+        ],
+        "checkpoints": [
+            {"id": "CP-1", "title": "bütçe", "gates": {"behavior": True}}
+        ],
+    }
+
+    def write_index(self, directory, entries) -> Path:
+        path = Path(directory) / "index.yaml"
+        path.write_text(
+            yaml.safe_dump(
+                {"version": 1, "entries": entries}, sort_keys=False
+            ),
+            encoding="utf-8",
+        )
+        return path
+
+    def six_or_five_entries(self, count: int):
+        return [
+            {
+                "surface": "kit.docs",
+                "path": path,
+                "tags": ["docs"],
+                "weight": weight,
+            }
+            for path, weight in self.SIX_RETRIEVED[:count]
+        ]
+
+    def run_cp(self, argv, index_path):
+        issue = json.dumps(
+            {
+                "title": "bütçe",
+                "body": "```yaml demir-kit\n"
+                + yaml.safe_dump(self.BUDGET_SEAL, sort_keys=False)
+                + "\n```",
+                "labels": [],
+            }
+        )
+
+        def fake_gh(args, *rest, **kwargs):
+            return issue
+
+        out = io.StringIO()
+        err = io.StringIO()
+        with tempfile.TemporaryDirectory() as runtime, patch.dict(
+            os.environ, {"DEMIR_KIT_CONTEXT_ROOT": runtime}
+        ), patch.object(brief, "repo_name", return_value="x/y"), patch.object(
+            brief, "gh", fake_gh
+        ), patch.object(
+            brief, "index_file", return_value=index_path
+        ), patch.object(
+            sys, "argv", ["brief.py", *argv]
+        ), contextlib.redirect_stdout(
+            out
+        ), contextlib.redirect_stderr(
+            err
+        ):
+            try:
+                code = brief.main()
+            except SystemExit as exc:
+                if isinstance(exc.code, int):
+                    code = exc.code
+                else:
+                    # sys.exit("msg") prints the message to stderr at shutdown.
+                    err.write(str(exc.code or ""))
+                    code = 1
+        return code, out.getvalue(), err.getvalue()
+
+    # T-1 (AC-1): CONTRACT/quality-gates bölüm hedefiyle gelir; ağırlık 2.
+    def test_contract_and_quality_gates_use_section_targets_and_weight_two(self) -> None:
+        index_path = ROOT / "delivery" / "context" / "index.yaml"
+        index = brief.routing.load_route_index(index_path, ROOT)
+        self.assertIsNotNone(index)
+        entries = {entry["path"]: entry for entry in index["entries"]}
+        for path in (
+            "delivery/CONTRACT.md",
+            "delivery/policies/quality-gates.md",
+        ):
+            self.assertEqual(entries[path]["weight"], 2)
+            self.assertTrue(entries[path].get("section"))
+        # R-3: section değerleri rg -n ile eşleşen verbatim başlıklardır.
+        self.assertEqual(entries["delivery/CONTRACT.md"]["section"], "Risk modeli")
+        self.assertEqual(
+            entries["delivery/policies/quality-gates.md"]["section"],
+            "Gate tanımları",
+        )
+
+        seal = {
+            "surfaces": ["kit.docs"],
+            "reference": {"paths": []},
+        }
+        route, fallback = brief.routing.build_route(seal, [], index)
+        self.assertIsNone(fallback)
+        by_path = {item["path"]: item for item in route}
+        for path in (
+            "delivery/CONTRACT.md",
+            "delivery/policies/quality-gates.md",
+        ):
+            item = by_path[path]
+            self.assertEqual(item["class"], "retrieved")
+            self.assertIn("weight 2", item["reason"])
+            self.assertEqual(item["section"], entries[path]["section"])
+            rendered = brief.routing.render_route([item]).strip()
+            self.assertRegex(
+                rendered,
+                rf"^retrieved {re.escape(path)}#.+ "
+                rf"\(source: index, reason: .+\(weight 2\)\)$",
+            )
+
+        # Brief lists the section targets, not the full documents.
+        targets = [
+            item
+            for item in route
+            if item["class"] == "retrieved"
+            and item.get("section")
+        ]
+        self.assertEqual(len(targets), 2)
+        text = brief.render_cp_brief(
+            {"issue": 369, "risk": "medium"},
+            SEAL,
+            "CP-1",
+            docs=[],
+            route=targets,
+        )
+        self.assertIn("[retrieved] delivery/CONTRACT.md#Risk modeli", text)
+        self.assertIn(
+            "[retrieved] delivery/policies/quality-gates.md#Gate tanımları",
+            text,
+        )
+        self.assertNotIn("[retrieved] delivery/CONTRACT.md\n", text)
+
+    # T-2 (AC-2): 6 adaylı fixture'da brief hata verir; 5'te geçer.
+    def test_sixth_reading_candidate_fails_and_five_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            six_path = self.write_index(tmp, self.six_or_five_entries(6))
+            code, out, err = self.run_cp(["369", "--cp", "CP-1"], six_path)
+            self.assertEqual(code, 2)
+            self.assertIn("okuma bütçesi", err)
+
+            five_path = self.write_index(tmp, self.six_or_five_entries(5))
+            code, out, err = self.run_cp(["369", "--cp", "CP-1"], five_path)
+            self.assertEqual(code, 0, err)
+            self.assertIn("## CP brief — CP-1", out)
+
+    def test_render_raises_read_budget_error_on_sixth_retrieved(self) -> None:
+        route = [
+            {
+                "class": "retrieved",
+                "path": f"delivery/plans/fake_{index}.yaml",
+                "source": "index",
+                "reason": "fixture",
+            }
+            for index in range(6)
+        ]
+        with self.assertRaises(brief.ReadBudgetError):
+            brief.render_cp_brief(
+                {"issue": 369, "risk": "medium"},
+                SEAL,
+                "CP-1",
+                route=route,
+            )
+        five = brief.render_cp_brief(
+            {"issue": 369, "risk": "medium"},
+            SEAL,
+            "CP-1",
+            route=route[:5],
+        )
+        self.assertIn("## CP brief — CP-1", five)
+
+    # T-3 (AC-3): son talimat ile selected_docs aynı bütçe sabitinden üretilir.
+    def test_reading_note_and_selected_docs_share_budget_constant(self) -> None:
+        route = [
+            {
+                "class": "retrieved",
+                "path": "delivery/scripts/gate.py",
+                "source": "index",
+                "reason": "fixture",
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            meta = Path(tmp) / ".kit" / "brief-369-CP-1.json"
+            text = brief.render_cp_brief(
+                {"issue": 369, "risk": "medium"},
+                SEAL,
+                "CP-1",
+                docs=["delivery/agents/developer/ROLE.md"],
+                route=route,
+                meta_path=meta,
+            )
+            payload = json.loads(meta.read_text(encoding="utf-8"))
+        note = next(
+            line for line in text.splitlines() if line.startswith("Okuma:")
+        )
+        # Tek kaynak: sabit ve seçim sayısı iki tarafta da aynı.
+        self.assertIn(str(brief.READ_BUDGET), note)
+        match = re.search(r"bu brief (\d+) dosya seçti", note)
+        self.assertIsNotNone(match)
+        self.assertEqual(int(match.group(1)), len(payload["selected_docs"]))
+        self.assertEqual(payload["selected_docs"], sorted(set(payload["selected_docs"])))
+        # sink yolu hâlâ metrikte; unknown sınıf yok.
+        self.assertIn("delivery/scripts/brief.py", payload["selected_docs"])
+        # Talimat bütçeyi aşmayı exit ≠ 0 ile bağlar.
+        self.assertIn(f"{brief.READ_BUDGET + 1}. dosya", note)
+        self.assertIn("exit ≠ 0", note)
+        # Sınır yalnız route (retrieved) seçimine aittir; sink/window sınıra dahil değil.
+        self.assertIn("yalnız route (retrieved)", note)
+        self.assertIn("sink ve window sınıra dahil değildir", note)
 
 
 if __name__ == "__main__":

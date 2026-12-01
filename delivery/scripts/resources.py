@@ -41,12 +41,15 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def project_root(fallback: Path | None = None) -> Path:
-    override = os.environ.get("DEMIR_KIT_RESOURCES_ROOT")
-    if override:
-        return Path(override)
-    current = Path.cwd()
-    return current if (current / "kit.config.yaml").is_file() else (fallback or current)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib import root as kitroot  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
+
+
+def _resources_root(fallback: Path | None = None) -> Path:
+    return kitroot.project_root(
+        ROOT, env_override="DEMIR_KIT_RESOURCES_ROOT"
+    )
 
 
 def load_limits(project: Path) -> dict:
@@ -179,7 +182,7 @@ def record(project: Path, result: dict) -> dict:
 
 
 def check(project: Path | None = None, log: bool = True) -> dict:
-    project = project or project_root()
+    project = project or _resources_root()
     result = evaluate(measure(), load_limits(project))
     if log:
         record(project, result)
@@ -213,7 +216,7 @@ def main() -> int:
     parser.add_argument("--project", default=None)
     args = parser.parse_args()
 
-    project = Path(args.project) if args.project else project_root()
+    project = Path(args.project) if args.project else _resources_root()
     if args.metrics:
         result = evaluate(json.loads(args.metrics), load_limits(project))
     else:

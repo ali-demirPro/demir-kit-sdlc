@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from schema_lite import validate_schema  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 RIGOR = ROOT / "delivery" / "rigor.yaml"
 SCHEMA = ROOT / "delivery" / "schemas" / "rigor.schema.json"
 CONFIG = "kit.config.yaml"

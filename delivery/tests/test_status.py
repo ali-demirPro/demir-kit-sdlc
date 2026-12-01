@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +26,7 @@ TOP_LEVEL = {
     "project",
     "epics",
     "counts",
+    "pulse",
     "warnings",
 }
 
@@ -63,6 +65,47 @@ def gh_fixture(directory: Path, issues: list[dict]) -> Path:
 def gh_marker(directory: Path, marker: Path) -> Path:
     """Çağrılırsa iz bırakan sahte gh."""
     return gh_stub(directory, f"echo called >> {shlex.quote(str(marker))}\nexit 1\n")
+
+
+def gh_split(
+    directory: Path,
+    meta: list[dict],
+    open_rows: list[dict],
+    labeled_rows: list[dict],
+    log: Path,
+    bytes_log: Path,
+) -> Path:
+    """İki aşamalı çekimi taklit eden sahte gh.
+
+    `--state all` gövdesiz özeti, `--state open` açık gövdeleri, `-no:label`
+    araması kapalı-etiketli gövdeleri döner; çağrılan args'ı `log`a, indirilen
+    bayt sayısını `bytes_log`a yazar.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    payloads = {
+        "--state all": meta,
+        "--state open": open_rows,
+        "-no:label": labeled_rows,
+    }
+    files: dict[str, Path] = {}
+    for key, rows in payloads.items():
+        payload = directory / f"{len(files)}.json"
+        payload.write_text(json.dumps(rows), encoding="utf-8")
+        files[key] = payload
+    q = shlex.quote
+    body = (
+        f"echo \"$@\" >> {q(str(log))}\n"
+        "case \"$*\" in\n"
+        f"  *\"--state open\"*) f={q(str(files['--state open']))} ;;\n"
+        f"  *\"-no:label\"*) f={q(str(files['-no:label']))} ;;\n"
+        f"  *\"--state all\"*) f={q(str(files['--state all']))} ;;\n"
+        "  *) echo 'beklenmeyen args: '\"$*\" >&2; exit 2 ;;\n"
+        "esac\n"
+        f"wc -c < \"$f\" >> {q(str(bytes_log))}\n"
+        "cat \"$f\"\n"
+        "exit 0\n"
+    )
+    return gh_stub(directory, body)
 
 
 def doctor_stub(project: Path, log: Path, code: int = 0) -> None:
@@ -423,6 +466,119 @@ class OfflineTests(unittest.TestCase):
             self.assertTrue(data["stale"], "gh hatasında durum eksik sayılmalı")
 
 
+class FetchTests(unittest.TestCase):
+    """T-1 / T-2: iki aşamalı indirme; 500 sınırı hata olur."""
+
+    def fixture_277(self) -> list[dict]:
+        filler = "g" * 2400
+        rows = [
+            issue(
+                1,
+                "Epic 361",
+                ("executing",),
+                EPIC_BODY + filler,
+                state="OPEN",
+                updated_at="2026-11-01T00:00:00Z",
+            ),
+        ]
+        for n in range(2, 9):
+            rows.append(
+                issue(
+                    n,
+                    f"Leaf {n}",
+                    ("executing",),
+                    LEAF_BODY + filler,
+                    state="OPEN",
+                    updated_at="2026-11-01T00:00:00Z",
+                )
+            )
+        for n in range(10, 30):
+            rows.append(
+                issue(
+                    n,
+                    f"Biten {n}",
+                    ("leaf-done",),
+                    LEAF_BODY + filler,
+                    state="CLOSED",
+                    updated_at="2026-10-01T00:00:00Z",
+                )
+            )
+        for n in range(30, 279):
+            rows.append(
+                issue(
+                    n,
+                    f"Eski {n}",
+                    (),
+                    "gövde: " + filler,
+                    state="CLOSED",
+                    updated_at="2026-09-01T00:00:00Z",
+                )
+            )
+        return rows
+
+    # T-1: gövde yalnız açık/etiketli issue'lar için istenir; çıktı ≤ 300 KB.
+    def test_t1_body_only_for_open_and_labeled(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = project_dir(tmp)
+            rows = self.fixture_277()
+            self.assertEqual(len(rows), 277)
+            meta = [{k: v for k, v in row.items() if k != "body"} for row in rows]
+            open_rows = [row for row in rows if row["state"] == "OPEN"]
+            labeled = [
+                row for row in rows if row["state"] != "OPEN" and row["labels"]
+            ]
+            log = Path(tmp) / "calls.log"
+            bytes_log = Path(tmp) / "bytes.log"
+            stub = gh_split(Path(tmp) / "bin", meta, open_rows, labeled, log, bytes_log)
+            proc = run("--json", cwd=project, path=stub)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            calls = log.read_text(encoding="utf-8").splitlines()
+            body_calls = [call for call in calls if "body" in call]
+            self.assertTrue(body_calls, "gövde hiç istenmedi")
+            for call in body_calls:
+                self.assertTrue(
+                    "--state open" in call or "-no:label" in call,
+                    f"gövde beklenmeyen çağrıda istendi: {call}",
+                )
+            for call in calls:
+                if "--state all" in call:
+                    self.assertNotIn("body", call)
+            total = sum(int(line) for line in bytes_log.read_text(encoding="utf-8").split())
+            self.assertLessEqual(
+                total, 300 * 1024, f"indirilen JSON {total} bayt (≤ 300 KB olmalı)"
+            )
+            data = payload(proc)
+            self.assertTrue(any(epic["number"] == 1 for epic in data["epics"]))
+
+    # T-2: 500 kayıt dönen gh, çıkış 1 + stale nedeni üretir.
+    def test_t2_limit_is_error_not_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project = project_dir(tmp)
+            rows = [
+                issue(
+                    n,
+                    f"İssue {n}",
+                    ("intake",),
+                    f"gövde {n}",
+                    updated_at="2026-11-01T00:00:00Z",
+                )
+                for n in range(1, 501)
+            ]
+            stub = gh_fixture(Path(tmp) / "bin", rows)
+            proc = run("--json", cwd=project, path=stub)
+            self.assertEqual(proc.returncode, 1, proc.stderr)
+            data = payload(proc)
+            self.assertTrue(data["stale"])
+            self.assertEqual(data["epics"], [])
+            self.assertTrue(
+                any("500" in item for item in data["warnings"]),
+                data["warnings"],
+            )
+            plain = run(cwd=project, path=stub)
+            self.assertEqual(plain.returncode, 1)
+            self.assertIn("500", plain.stdout)
+
+
 class GateTests(unittest.TestCase):
     def test_gate_opt_in(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -703,6 +859,7 @@ class EvaluationsTests(unittest.TestCase):
                     "approvals",
                     "next_action",
                     "cycle_minutes",
+                    "machinery",
                     "cost_delta",
                     "evaluations",
                 },
@@ -1379,6 +1536,146 @@ class EndToEndTests(unittest.TestCase):
             text = run("--with-gate", cwd=project, path=stub)
             self.assertEqual(text.returncode, 0, text.stderr)
             self.assertIn("epic 12:", text.stdout)
+
+
+def cycle_row(issue: int, stage: str, ts: str, reason: str = "", epic: int | None = None) -> dict:
+    row = {"ts": ts, "issue": issue, "stage": stage, "actor": "test", "reason": reason}
+    if epic is not None:
+        row["epic"] = epic
+    return row
+
+
+def stamp(minutes_ago: int) -> str:
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat(
+        timespec="seconds"
+    )
+
+
+class PulseTests(unittest.TestCase):
+    """P10-2: pulse ve machinery `cycle.jsonl`dan türetilir; sıfır uydurulmaz."""
+
+    def setup_project(self, tmp: str, rows: list[dict] | None) -> tuple[Path, Path]:
+        project = Path(tmp) / "p"
+        project.mkdir()
+        (project / "kit.config.yaml").write_text(CONFIG, encoding="utf-8")
+        if rows is not None:
+            path = project / ".kit" / "cycle.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
+            )
+        stub = gh_fixture(
+            Path(tmp) / "bin",
+            [
+                issue(12, "Epic", ("executing",), EPIC_BODY),
+                issue(13, "Leaf bir", ("leaf-done",), LEAF_BODY),
+                issue(14, "Leaf iki", ("executing",), LEAF_BODY),
+            ],
+        )
+        return project, stub
+
+    def test_pulse_counts_window(self) -> None:
+        rows = [
+            cycle_row(13, "agent-approved", stamp(90), epic=12),
+            cycle_row(13, "gate", stamp(80), "CP-1 selected exit=0", 12),
+            cycle_row(13, "gate", stamp(75), "CP-1 selected exit=1", 12),
+            cycle_row(13, "gate", stamp(70), "CP-1 selected exit=0", 12),
+            cycle_row(13, "review", stamp(65), epic=12),
+            cycle_row(14, "blocked", stamp(50), epic=12),
+            cycle_row(13, "leaf-done", stamp(60), epic=12),
+            cycle_row(13, "leaf-done", stamp(30), epic=12),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            project, stub = self.setup_project(tmp, rows)
+            with unittest.mock.patch.dict(
+                os.environ, {"DEMIR_KIT_CYCLE_ROOT": str(project)}
+            ):
+                proc = run("--json", cwd=project, path=stub)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            pulse = payload(proc)["pulse"]
+            self.assertEqual(pulse["status"], "ok")
+            self.assertEqual(pulse["window_days"], 7)
+            self.assertEqual(pulse["leaves_done"], 2)
+            self.assertEqual(pulse["gates"], 3)
+            self.assertEqual(pulse["gate_failures"], 1)
+            self.assertEqual(pulse["review_rounds"], 1)
+            self.assertEqual(pulse["blocked"], 1)
+            self.assertEqual(pulse["deferred"], 0)
+            self.assertEqual(len(pulse["daily"]), 7)
+            self.assertEqual(sum(pulse["daily"]), 2)
+            self.assertEqual(pulse["lead"]["n"], 1)
+            self.assertEqual(pulse["lead"]["p50"], 30.0)
+            self.assertIsNone(pulse["prev_delta"])
+
+    def test_missing_ledger_is_null(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            project, stub = self.setup_project(tmp, None)
+            with unittest.mock.patch.dict(
+                os.environ, {"DEMIR_KIT_CYCLE_ROOT": str(project)}
+            ):
+                proc = run("--json", cwd=project, path=stub)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            data = payload(proc)
+            pulse = data["pulse"]
+            self.assertEqual(pulse["status"], "missing")
+            for key in (
+                "leaves_done",
+                "prev_delta",
+                "gates",
+                "gate_failures",
+                "review_rounds",
+                "blocked",
+                "deferred",
+            ):
+                self.assertIsNone(pulse[key], key)
+            self.assertEqual(pulse["daily"], [])
+            self.assertEqual(pulse["lead"], {"n": 0, "p50": None, "p90": None, "samples": []})
+            self.assertIsNone(data["epics"][0]["machinery"])
+
+    def test_machinery_scopes_to_epic(self) -> None:
+        rows = [
+            cycle_row(13, "gate", stamp(80), "CP-1 exit=0", 12),
+            cycle_row(13, "gate", stamp(75), "CP-2 exit=1", 12),
+            cycle_row(14, "leaf-done", stamp(40), epic=12),
+            cycle_row(99, "gate", stamp(30), "CP-1 exit=1", 999),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            project, stub = self.setup_project(tmp, rows)
+            with unittest.mock.patch.dict(
+                os.environ, {"DEMIR_KIT_CYCLE_ROOT": str(project)}
+            ):
+                proc = run("--json", cwd=project, path=stub)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            machinery = payload(proc)["epics"][0]["machinery"]
+            self.assertEqual(machinery["gate_runs"], 2)
+            self.assertEqual(machinery["gate_failures"], 1)
+            self.assertEqual(machinery["leaves_done"], 1)
+            self.assertEqual(machinery["prevented"], 0)
+
+    def test_legacy_cache_without_pulse_is_accepted(self) -> None:
+        rows = [cycle_row(13, "leaf-done", stamp(10), epic=12)]
+        with tempfile.TemporaryDirectory() as tmp:
+            project, stub = self.setup_project(tmp, rows)
+            with unittest.mock.patch.dict(
+                os.environ, {"DEMIR_KIT_CYCLE_ROOT": str(project)}
+            ):
+                first = run("--json", "--cache-ttl", "600", cwd=project, path=stub)
+                self.assertEqual(first.returncode, 0, first.stderr)
+                cache = project / ".orchestration" / "status-cache.json"
+                envelope = json.loads(cache.read_text(encoding="utf-8"))
+                envelope["data"].pop("pulse", None)
+                for epic in envelope["data"]["epics"]:
+                    epic.pop("machinery", None)
+                cache.write_text(json.dumps(envelope), encoding="utf-8")
+
+                second = run("--json", "--offline", cwd=project, path=stub)
+            self.assertEqual(second.returncode, 0, second.stderr)
+            data = payload(second)
+            self.assertEqual(data["source"], "cache")
+            self.assertEqual(data["pulse"]["status"], "missing")
+            self.assertIsNone(data["epics"][0]["machinery"])
 
 
 if __name__ == "__main__":

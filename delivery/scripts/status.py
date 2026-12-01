@@ -3,7 +3,8 @@
 
 Sözleşme alanları:
 - `source`: "live" taze hesaplandı, "cache" önbellekten okundu.
-- `stale`: yalnızca durum eksikse true (kit kökü yok ya da çevrimdışı önbellek yok).
+- `stale`: yalnızca durum eksikse true (kit kökü yok, `gh` okunamadı, `gh` 500
+  sınırına ulaştı ya da çevrimdışı önbellek yok).
 - `kit.dirty`: git durumu okunamazsa null (bilinmiyor), true/false değil.
 
 CP-2 kapsamı: `epics` ve `counts` GitHub issue'larından toplanır
@@ -30,10 +31,16 @@ import re
 import subprocess
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import cycle  # noqa: E402
+from kitlib import yamlish  # noqa: E402
 
 CONTRACT_VERSION = 1
 CONFIG_NAME = "kit.config.yaml"
@@ -42,9 +49,11 @@ KIT_MARKERS = (
     Path("delivery") / "scripts" / "doctor.sh",
 )
 DOCTOR_SCRIPT = Path("delivery") / "scripts" / "doctor.sh"
-GH_FIELDS = "number,title,state,labels,body,updatedAt"
 GH_LIMIT = "500"
 GH_TIMEOUT = 30
+# Özet geçiş: gövdesiz alanlar; `body` yalnız açık/etiketli issue'lar için iner.
+GH_META_FIELDS = "number,title,state,labels,updatedAt"
+GH_FIELDS = "number,title,state,labels,body,updatedAt"
 DOCTOR_TIMEOUT = 120
 EPIC_BLOCK = "demir-kit-epic"
 LEAF_BLOCK = "demir-kit"
@@ -96,12 +105,46 @@ CONTRACT_KEYS = {
     "project",
     "epics",
     "counts",
+    "pulse",
     "warnings",
 }
+
+PULSE_KEYS = {
+    "status",
+    "window_days",
+    "leaves_done",
+    "prev_delta",
+    "gates",
+    "gate_failures",
+    "review_rounds",
+    "blocked",
+    "deferred",
+    "daily",
+    "lead",
+}
+LEAD_KEYS = {"n", "p50", "p90", "samples"}
+MACHINERY_KEYS = {
+    "gate_runs",
+    "gate_failures",
+    "review_rounds",
+    "leaves_done",
+    "blocked",
+    "deferred",
+    "lead_minutes",
+    "prevented",
+}
+PULSE_WINDOW_DAYS = 7
+LEAD_SAMPLE_CAP = 200
+CP_TAG = re.compile(r"CP-\d+", re.I)
+FAIL_TAG = re.compile(r"exit=[1-9]", re.I)
 
 
 class StatusError(Exception):
     """Kullanıcıya kısa mesajla anlatılacak durum hatası."""
+
+
+class LimitError(Exception):
+    """`gh issue list` çıktısı `GH_LIMIT` kayda ulaştı; liste eksik olabilir."""
 
 
 def read_text(path: Path) -> str:
@@ -243,14 +286,7 @@ def yaml_block(body: object, kind: str) -> dict:
     """Issue body içindeki ```yaml <kind> bloğu; yoksa/bozuksa {}."""
     if not isinstance(body, str):
         return {}
-    match = re.search(rf"```yaml\s+{kind}\s*\n(.*?)```", body, re.S)
-    if match is None:
-        return {}
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return yamlish.parse_block(body, kind)
 
 
 def labels_of(issue: dict) -> set[str]:
@@ -559,6 +595,175 @@ def load_evaluations(project: Path) -> tuple[dict[int, dict], list[str]]:
     return records, warnings
 
 
+def percentile(samples: list[float], share: float) -> float | None:
+    """Nearest-rank yüzdelik; örnek yoksa `None` (sıfır uydurulmaz)."""
+    if not samples:
+        return None
+    ordered = sorted(samples)
+    index = max(0, min(len(ordered) - 1, math.ceil(share * len(ordered)) - 1))
+    return round(ordered[index], 1)
+
+
+def row_ts(row: dict) -> datetime | None:
+    return cycle.parse_ts(row.get("ts"))
+
+
+def gate_key(row: dict) -> tuple[int, str] | None:
+    """`(issue, CP)` anahtarı; gate satırının `reason` alanından okunur."""
+    match = CP_TAG.search(str(row.get("reason") or ""))
+    issue = row.get("issue")
+    if not match or not isinstance(issue, int) or isinstance(issue, bool):
+        return None
+    return issue, match.group(0).upper()
+
+
+def gate_failed(row: dict) -> bool:
+    """Gate satırı düştü mü; `reason` içindeki `exit=N` (N>0) okunur."""
+    return bool(FAIL_TAG.search(str(row.get("reason") or "")))
+
+
+def lead_samples(rows: list[dict], since: datetime | None = None) -> list[float]:
+    """Leaf başına `agent-approved` → son `leaf-done` süresi (dakika)."""
+    started: dict[int, datetime] = {}
+    finished: dict[int, datetime] = {}
+    for row in rows:
+        ts = row_ts(row)
+        issue = row.get("issue")
+        if ts is None or not isinstance(issue, int) or isinstance(issue, bool):
+            continue
+        stage = row.get("stage")
+        if stage == "agent-approved" and issue not in started:
+            started[issue] = ts
+        elif stage == "leaf-done" and issue not in finished:
+            finished[issue] = ts
+    samples = []
+    for issue, end in finished.items():
+        start = started.get(issue)
+        if start is None or (since is not None and end < since):
+            continue
+        minutes = (end - start).total_seconds() / 60
+        if minutes >= 0:
+            samples.append(round(minutes, 1))
+    return sorted(samples)
+
+
+def daily_leaves(rows: list[dict], since: datetime, now: datetime, days: int) -> list[int]:
+    """Pencere içindeki günlük `leaf-done` sayısı; eski→yeni sırada."""
+    buckets = [0] * days
+    for row in rows:
+        if row.get("stage") != "leaf-done":
+            continue
+        ts = row_ts(row)
+        if ts is None or ts < since or ts >= now:
+            continue
+        index = int((ts - since).total_seconds() // 86400)
+        if 0 <= index < days:
+            buckets[index] += 1
+    return buckets
+
+
+def pulse_block(
+    rows: list[dict],
+    *,
+    window_days: int = PULSE_WINDOW_DAYS,
+    now: datetime | None = None,
+) -> dict:
+    """Pencere tabanlı süreç nabzı; defter yoksa tüm sayılar `null`."""
+    now = now or datetime.now(timezone.utc)
+    since = now - timedelta(days=window_days)
+    previous = since - timedelta(days=window_days)
+    empty = {
+        "status": "missing",
+        "window_days": window_days,
+        "leaves_done": None,
+        "prev_delta": None,
+        "gates": None,
+        "gate_failures": None,
+        "review_rounds": None,
+        "blocked": None,
+        "deferred": None,
+        "daily": [],
+        "lead": {"n": 0, "p50": None, "p90": None, "samples": []},
+    }
+    if not rows:
+        return empty
+
+    def count(stage: str, start: datetime, end: datetime) -> int:
+        total = 0
+        for row in rows:
+            ts = row_ts(row)
+            if row.get("stage") == stage and ts is not None and start <= ts < end:
+                total += 1
+        return total
+
+    samples = lead_samples(rows, since)[-LEAD_SAMPLE_CAP:]
+    previous_window = [row for row in rows if (ts := row_ts(row)) is not None and previous <= ts < since]
+    leaves_now = count("leaf-done", since, now)
+    return {
+        "status": "ok",
+        "window_days": window_days,
+        "leaves_done": leaves_now,
+        "prev_delta": (
+            leaves_now - count("leaf-done", previous, since) if previous_window else None
+        ),
+        "gates": count("gate", since, now),
+        "gate_failures": sum(
+            1
+            for row in rows
+            if row.get("stage") == "gate"
+            and gate_failed(row)
+            and (ts := row_ts(row)) is not None
+            and since <= ts < now
+        ),
+        "review_rounds": count("review", since, now),
+        "blocked": count("blocked", since, now),
+        "deferred": count("deferred", since, now),
+        "daily": daily_leaves(rows, since, now, window_days),
+        "lead": {
+            "n": len(samples),
+            "p50": percentile(samples, 0.5),
+            "p90": percentile(samples, 0.9),
+            "samples": samples,
+        },
+    }
+
+
+def epic_machinery(rows: list[dict], number: int, children: list[int]) -> dict | None:
+    """Epic ömrü boyunca süreç sayıları; defter yoksa `None`."""
+    if not rows:
+        return None
+    child_set = {child for child in children if isinstance(child, int)}
+    scoped = [
+        row
+        for row in rows
+        if row.get("epic") == number
+        or (
+            isinstance(row.get("issue"), int)
+            and (row["issue"] in child_set or row["issue"] == number)
+        )
+    ]
+    blocked = sum(1 for row in scoped if row.get("stage") == "blocked")
+    deferred = sum(1 for row in scoped if row.get("stage") == "deferred")
+    return {
+        "gate_runs": sum(1 for row in scoped if row.get("stage") == "gate"),
+        "gate_failures": sum(
+            1
+            for row in scoped
+            if row.get("stage") == "gate" and gate_failed(row)
+        ),
+        "review_rounds": sum(1 for row in scoped if row.get("stage") == "review"),
+        "leaves_done": sum(
+            1
+            for row in scoped
+            if row.get("stage") == "leaf-done" and row.get("issue") in child_set
+        ),
+        "blocked": blocked,
+        "deferred": deferred,
+        "lead_minutes": percentile(lead_samples(scoped), 0.5),
+        "prevented": blocked + deferred,
+    }
+
+
 def epic_entry(
     number: int,
     title: str,
@@ -589,6 +794,7 @@ def epic_entry(
         "cycle_minutes": None,
         "cost_delta": None,
         "evaluations": evaluation_block(evaluations),
+        "machinery": None,
     }
 
 
@@ -674,11 +880,17 @@ def collect_issues(
     return epics, counts
 
 
-def fetch_issues(project: Path, warnings: list[str]) -> list[dict] | None:
-    """`gh issue list`; gh yoksa/başarısızsa None + uyarı (hata değil)."""
+def gh_issue_list(
+    project: Path, fields: str, extra: list[str], warnings: list[str]
+) -> list[dict] | None:
+    """Tek `gh issue list` çağrısı; hata durumunda None + uyarı.
+
+    Çıktı `GH_LIMIT` kayda ulaşırsa liste kesilmiş sayılır: `LimitError`
+    fırlatılır (sessiz eksik gösterim yerine hata).
+    """
     try:
         proc = subprocess.run(
-            ["gh", "issue", "list", "--json", GH_FIELDS, "--limit", GH_LIMIT, "--state", "all"],
+            ["gh", "issue", "list", "--json", fields, "--limit", GH_LIMIT, *extra],
             cwd=str(project),
             capture_output=True,
             text=True,
@@ -702,8 +914,47 @@ def fetch_issues(project: Path, warnings: list[str]) -> list[dict] | None:
         warnings.append("gh çıktısı liste değil: issue'lar okunamadı")
         return None
     if len(data) >= int(GH_LIMIT):
-        warnings.append(f"gh issue list {GH_LIMIT} ile sınırlı; daha fazla issue olabilir")
+        raise LimitError(
+            f"gh issue list {GH_LIMIT} kayıt sınırına ulaştı; liste eksik olabilir"
+        )
     return [item for item in data if isinstance(item, dict)]
+
+
+def fetch_issues(project: Path, warnings: list[str]) -> list[dict] | None:
+    """Issue listesi; gövde yalnız gereken issue'lar için indirilir.
+
+    Önce gövdesiz özet tüm issue'lar için alınır; `body` yalnız açık ya da
+    etiketli issue'lar için ayrıca indirilir (kapalı/etiketsiz issue'lar
+    atlanır). Herhangi bir çağrı `GH_LIMIT` kayda ulaşırsa `LimitError`.
+    """
+    meta = gh_issue_list(project, GH_META_FIELDS, ["--state", "all"], warnings)
+    if meta is None:
+        return None
+    bodies: dict[int, object] = {}
+    sweeps: list[list[str]] = []
+    if any(str(issue.get("state") or "").upper() == "OPEN" for issue in meta):
+        sweeps.append(["--state", "open"])
+    if any(
+        str(issue.get("state") or "").upper() != "OPEN" and bool(labels_of(issue))
+        for issue in meta
+    ):
+        sweeps.append(["--state", "closed", "--search", "-no:label"])
+    for extra in sweeps:
+        rows = gh_issue_list(project, GH_FIELDS, extra, warnings)
+        if rows is None:
+            return None
+        for item in rows:
+            number = item.get("number")
+            if isinstance(number, int) and not isinstance(number, bool):
+                bodies[number] = item.get("body")
+    merged = []
+    for issue in meta:
+        entry = dict(issue)
+        number = issue.get("number")
+        if isinstance(number, int) and not isinstance(number, bool) and number in bodies:
+            entry["body"] = bodies[number]
+        merged.append(entry)
+    return merged
 
 
 def gate_state(
@@ -729,7 +980,8 @@ def gate_state(
     return "pass" if proc.returncode == 0 else "fail"
 
 
-def build_status(project: Path, args: argparse.Namespace) -> dict:
+def build_status(project: Path, args: argparse.Namespace) -> tuple[dict, bool]:
+    """Durum yükü + `gh` 500 sınırına takıldı mı (çıkış kodu için)."""
     warnings: list[str] = []
     evaluations, eval_warnings = load_evaluations(project)
     warnings.extend(eval_warnings)
@@ -748,11 +1000,17 @@ def build_status(project: Path, args: argparse.Namespace) -> dict:
     epics: list[dict] = []
     counts = {"epics": 0, "leaves": 0, "blocked": 0}
     stale = kit_root is None
+    limit_exceeded = False
     if args.offline:
         warnings.append("önbellek yok: çevrimdışı modda ağa çıkılmadı")
         stale = True
     else:
-        issues = fetch_issues(project, warnings)
+        try:
+            issues = fetch_issues(project, warnings)
+        except LimitError as exc:
+            issues = None
+            limit_exceeded = True
+            warnings.append(str(exc))
         if issues is None:
             stale = True
         else:
@@ -762,6 +1020,15 @@ def build_status(project: Path, args: argparse.Namespace) -> dict:
                 repo=str(section(config, "tracker").get("repo") or ""),
                 evaluations=evaluations,
             )
+    cycle_root = cycle.project_root(project, project)
+    cycle_rows = cycle.read(cycle_root)
+    pulse = pulse_block(cycle_rows)
+    for epic in epics:
+        epic["machinery"] = epic_machinery(
+            cycle_rows,
+            epic["number"],
+            [leaf.get("number") for leaf in epic.get("leaves") or []],
+        )
     if args.with_gate:
         if not epics:
             warnings.append("--with-gate: epic yok, doctor çağrılmadı")
@@ -783,8 +1050,9 @@ def build_status(project: Path, args: argparse.Namespace) -> dict:
         "project": project_state(project, config),
         "epics": epics,
         "counts": counts,
+        "pulse": pulse,
         "warnings": warnings,
-    }
+    }, limit_exceeded
 
 
 def cache_path(project: Path) -> Path:
@@ -807,7 +1075,63 @@ EPIC_KEYS = {
     "cycle_minutes",
     "cost_delta",
     "evaluations",
+    "machinery",
 }
+
+
+def valid_number(value: object) -> bool:
+    return value is None or (
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+    )
+
+
+def valid_pulse(item: object) -> bool:
+    if not isinstance(item, dict) or set(item) != PULSE_KEYS:
+        return False
+    if item.get("status") not in {"ok", "missing"}:
+        return False
+    days = item.get("window_days")
+    if not isinstance(days, int) or isinstance(days, bool) or days < 1:
+        return False
+    for key in PULSE_KEYS - {"status", "window_days", "lead", "daily"}:
+        if not valid_number(item.get(key)):
+            return False
+    daily = item.get("daily")
+    if not isinstance(daily, list):
+        return False
+    if daily and len(daily) != days:
+        return False
+    if not all(
+        isinstance(value, int) and not isinstance(value, bool) and value >= 0
+        for value in daily
+    ):
+        return False
+    lead = item.get("lead")
+    if not isinstance(lead, dict) or set(lead) != LEAD_KEYS:
+        return False
+    if not isinstance(lead.get("n"), int) or isinstance(lead.get("n"), bool):
+        return False
+    if lead["n"] < 0 or not valid_number(lead.get("p50")) or not valid_number(lead.get("p90")):
+        return False
+    samples = lead.get("samples")
+    if not isinstance(samples, list) or len(samples) > LEAD_SAMPLE_CAP:
+        return False
+    return all(
+        isinstance(value, (int, float)) and not isinstance(value, bool)
+        for value in samples
+    )
+
+
+def valid_machinery(item: object) -> bool:
+    if item is None:
+        return True
+    if not isinstance(item, dict) or set(item) != MACHINERY_KEYS:
+        return False
+    for key in ("gate_runs", "gate_failures", "review_rounds", "leaves_done", "blocked", "deferred", "prevented"):
+        value = item.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            return False
+    return valid_number(item.get("lead_minutes"))
 
 
 def valid_checkpoint(item: object) -> bool:
@@ -858,7 +1182,16 @@ def valid_epic(item: object, *, allow_legacy: bool = False) -> bool:
     if keys == EPIC_KEYS:
         if not valid_evaluations(item.get("evaluations")):
             return False
-    elif not (allow_legacy and keys == EPIC_KEYS - {"evaluations"}):
+        if not valid_machinery(item.get("machinery")):
+            return False
+    elif not (
+        allow_legacy
+        and (
+            keys == EPIC_KEYS - {"evaluations"}
+            or keys == EPIC_KEYS - {"machinery"}
+            or keys == EPIC_KEYS - {"evaluations", "machinery"}
+        )
+    ):
         return False
     if not isinstance(item.get("number"), int) or isinstance(item.get("number"), bool):
         return False
@@ -898,7 +1231,14 @@ def valid_epic(item: object, *, allow_legacy: bool = False) -> bool:
 
 
 def valid_contract(data: object, *, allow_legacy: bool = False) -> bool:
-    if not isinstance(data, dict) or set(data) != CONTRACT_KEYS:
+    if not isinstance(data, dict) or set(data) not in (
+        CONTRACT_KEYS,
+        CONTRACT_KEYS - {"pulse"},
+    ):
+        return False
+    if set(data) != CONTRACT_KEYS and not allow_legacy:
+        return False
+    if "pulse" in data and not valid_pulse(data.get("pulse")):
         return False
     if data.get("contract_version") != CONTRACT_VERSION:
         return False
@@ -959,8 +1299,22 @@ def normalize_cached_contract(data: dict) -> dict:
     for item in data["epics"]:
         epic = dict(item)
         epic["evaluations"] = evaluation_block(epic.get("evaluations"))
+        epic["machinery"] = epic.get("machinery")
         epics.append(epic)
-    return {**data, "epics": epics}
+    pulse = data.get("pulse") or {
+        "status": "missing",
+        "window_days": PULSE_WINDOW_DAYS,
+        "leaves_done": None,
+        "prev_delta": None,
+        "gates": None,
+        "gate_failures": None,
+        "review_rounds": None,
+        "blocked": None,
+        "deferred": None,
+        "daily": [],
+        "lead": {"n": 0, "p50": None, "p90": None, "samples": []},
+    }
+    return {**data, "epics": epics, "pulse": pulse}
 
 
 def args_fingerprint(args: argparse.Namespace) -> dict:
@@ -1039,6 +1393,15 @@ def render(data: dict) -> str:
         f"kit: {kit['version'] or '-'} @{kit['pin'] or '-'} ({dirty_text})",
         f"epic: {counts['epics']} · leaf: {counts['leaves']} · engel: {counts['blocked']}",
     ]
+    pulse = data.get("pulse") or {}
+    if pulse.get("status") == "ok":
+        lead = pulse.get("lead") or {}
+        p50 = lead.get("p50")
+        lines.append(
+            f"pulse {pulse.get('window_days')}g: {pulse.get('leaves_done')} leaf · "
+            f"{pulse.get('gates')} gate · {pulse.get('blocked')} engel · "
+            f"lead p50 {p50 if p50 is not None else '-'} dk"
+        )
     for epic in data["epics"]:
         checkpoints = epic.get("checkpoints") or []
         done = sum(1 for checkpoint in checkpoints if checkpoint.get("done"))
@@ -1049,7 +1412,7 @@ def render(data: dict) -> str:
     for warning in data["warnings"]:
         lines.append(f"[uyarı] {warning}")
     if data["stale"]:
-        lines.append("[uyarı] kit kökü yok — durum eksik")
+        lines.append("[uyarı] durum eksik — tam değil")
     return "\n".join(lines)
 
 
@@ -1079,6 +1442,7 @@ def main() -> int:
         return 1
 
     fingerprint = args_fingerprint(args)
+    limit_exceeded = False
     if args.offline:
         cached, age = read_cache(
             project, 0, fingerprint, ignore_ttl=True, ignore_args=True
@@ -1091,7 +1455,7 @@ def main() -> int:
                     epic["gate"] = None
         else:
             try:
-                data = build_status(project, args)
+                data, limit_exceeded = build_status(project, args)
             except StatusError as exc:
                 print(f"status: {exc}", file=sys.stderr)
                 return 1
@@ -1105,18 +1469,18 @@ def main() -> int:
             data = from_cache(cached, age)
         else:
             try:
-                data = build_status(project, args)
+                data, limit_exceeded = build_status(project, args)
             except StatusError as exc:
                 print(f"status: {exc}", file=sys.stderr)
                 return 1
-            if args.cache_ttl > 0:
+            if args.cache_ttl > 0 and not limit_exceeded:
                 write_cache(project, data, fingerprint)
 
     if args.json:
         print(json.dumps(data, ensure_ascii=False, indent=2))
     else:
         print(render(data))
-    return 0
+    return 1 if limit_exceeded else 0
 
 
 if __name__ == "__main__":
