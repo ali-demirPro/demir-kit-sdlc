@@ -86,7 +86,7 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("--bot", command)
         self.assertIn("Pilot", command)
         self.assertIn("--model", command)
-        self.assertIn("neon", command)
+        self.assertIn("grok-4.7", command)
         self.assertIn("--effort", command)
         self.assertIn("medium", command)
 

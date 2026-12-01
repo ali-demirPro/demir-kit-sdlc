@@ -9,10 +9,10 @@ prompt: >-
   Açık epic'ler için `report.py --issue N` çalıştır; yalnız okuma yap ve kısa
   bir haftalık özet çıkar. Maliyet, lead time, açık gate ve blocker'ları yaz.
   Yeni iş başlatma, kod değiştirme, issue kapatma.
-provider: "antigravity"
+provider: "cursor"
 bot: "Pilot"
-agent: "antigravity"
-model: "neon"
+agent: "cursor"
+model: "grok-4.7"
 effort: "medium"
 runs_in: "new"
 reuse_session: false
