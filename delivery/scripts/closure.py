@@ -32,12 +32,12 @@ import usage  # noqa: E402
 
 
 def run(args: list[str], cwd: Path | None = None) -> str:
-    result = subprocess.run(
-        args, cwd=str(cwd) if cwd else None, capture_output=True, text=True
-    )
-    if result.returncode != 0:
-        raise SystemExit(f"closure: {' '.join(args[:2])} failed — {result.stderr.strip()}")
-    return result.stdout
+    try:
+        return kitgh.capture(args, cwd=cwd)
+    except kitgh.GhError as exc:
+        raise SystemExit(
+            f"closure: {' '.join(args[:2])} failed — {exc.stderr}"
+        ) from exc
 
 
 def gh(args: list[str]) -> str:
