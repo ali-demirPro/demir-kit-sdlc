@@ -336,12 +336,12 @@ class EvidenceTests(unittest.TestCase):
     def test_refactor_file_limit(self) -> None:
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
-            first, second = make_many_files_repo(root)
+            first, second = make_many_files_repo(root, count=81)
             block = {
                 "baseline": {"commit": first, "tests": "pass"},
                 "after": {"commit": second, "tests": "pass"},
                 "unchanged": True,
-                "files_changed": 21,
+                "files_changed": 81,
             }
             errors = evidence.verify_refactor(block, root=root)
         self.assertTrue(any("üst sınır" in item for item in errors), errors)
