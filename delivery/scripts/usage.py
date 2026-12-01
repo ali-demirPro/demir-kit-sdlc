@@ -14,13 +14,8 @@ from pathlib import Path
 
 from kitlib import root as kitroot
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 BIN = "opencode2"
-
-
-def project_root(cwd: Path | None = None) -> Path:
-    """State root: main checkout when called from a linked worktree."""
-    return kitroot.project_root(ROOT, project=cwd)
 
 
 def session_root(cwd: Path | None = None) -> Path:
@@ -161,12 +156,12 @@ def current_context_tokens(project: Path | None = None) -> int | None:
 
 
 def snapshot_path(issue: int, project: Path | None = None) -> Path:
-    project = project or project_root()
+    project = project or kitroot.project_root(ROOT)
     return project / ".orchestration" / f"usage-{issue}.json"
 
 
 def current_session(project: Path | None = None) -> dict:
-    project = project or project_root()
+    project = project or kitroot.project_root(ROOT)
     sessions = json.loads(
         run([BIN, "session", "list", "-n", "200", "--format", "json"])
     )
@@ -198,7 +193,7 @@ def write_snapshot(issue: int) -> dict:
         "time": info.get("time"),
         "created_at": datetime.now(timezone.utc).isoformat(),
     }
-    path = snapshot_path(issue, project_root())
+    path = snapshot_path(issue, kitroot.project_root(ROOT))
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     return data
@@ -231,7 +226,7 @@ def compute_delta(snapshot: dict, current: dict) -> dict:
 
 
 def session_delta(issue: int, project: Path | None = None) -> dict:
-    project = project or project_root()
+    project = project or kitroot.project_root(ROOT)
     snapshot = read_snapshot(issue, project)
     if not snapshot:
         raise ValueError("no snapshot")
@@ -367,7 +362,7 @@ def state_root() -> Path:
     common = kitroot.git_common_root()
     if common and common.is_dir():
         return common
-    return project_root()
+    return kitroot.project_root(ROOT)
 
 
 def session_map_path() -> Path:

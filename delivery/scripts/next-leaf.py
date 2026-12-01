@@ -230,7 +230,7 @@ def prepare_worktree(number: int, epic: int | None) -> int:
             f"`guard.sh --issue {number} --degrade --reason \"...\"` ile kaydet.",
             file=sys.stderr,
         )
-    limits = budget.load(epic_worktree.project_root())
+    limits = budget.load(routing.project_root(ROOT))
     if any(limits.values()):
         print(
             f"[budget] ağır iş {limits['heavy_workers'] or 'sınırsız'} · "
@@ -518,7 +518,7 @@ def main() -> int:
             return 1
         eligible = chosen
 
-    root = epic_worktree.project_root()
+    root = routing.project_root(ROOT)
     try:
         dirty = process_gate.dirty_sources(root)
     except RuntimeError:
@@ -545,7 +545,7 @@ def main() -> int:
                     {
                         "eligible": [],
                         "skipped": skipped,
-                        "budget": budget.load(epic_worktree.project_root()),
+                        "budget": budget.load(routing.project_root(ROOT)),
                         "config": routing.control_config(ROOT),
                     },
                     indent=2,
@@ -570,7 +570,7 @@ def main() -> int:
                 {
                     "eligible": eligible,
                     "skipped": skipped,
-                    "budget": budget.load(epic_worktree.project_root()),
+                    "budget": budget.load(routing.project_root(ROOT)),
                     "config": routing.control_config(ROOT),
                 },
                 indent=2,

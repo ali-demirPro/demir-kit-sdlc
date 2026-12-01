@@ -52,11 +52,9 @@ def git_root(cwd: Path | None = None) -> Path | None:
     return kitroot.git_common_root(cwd)
 
 
-def project_root(kit_root: Path, cwd: Path | None = None) -> Path:
-    """Directory that owns ``.kit/``: the main checkout when it is a project."""
-    return kitroot.project_root(
-        kit_root, project=cwd, env_override="DEMIR_KIT_CYCLE_ROOT"
-    )
+project_root = lambda kit_root, cwd=None: kitroot.project_root(  # noqa: E731
+    kit_root, project=cwd, env_override="DEMIR_KIT_CYCLE_ROOT"
+)
 
 
 def cycle_path(project: Path) -> Path:

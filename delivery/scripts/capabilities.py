@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 CAP_DIR = ROOT / "delivery" / "capabilities"
 REGISTRY = CAP_DIR / "registry.yaml"
 MATRIX = CAP_DIR / "role-matrix.yaml"

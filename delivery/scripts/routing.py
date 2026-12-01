@@ -12,6 +12,7 @@ import yaml
 from kitlib import config as kitconfig
 from kitlib import root as kitroot
 from kitlib import yamlish
+from kitlib.paths import KIT_ROOT
 
 DEFAULT_PATH = "ui_feature"
 NARROW_ORDER = (
@@ -43,10 +44,7 @@ INACTIVE_REASONS = {
 }
 
 
-def project_root(kit_root: Path, cwd: Path | None = None) -> Path:
-    """State root: main checkout, explicit project, kit root (``kitlib.root``)."""
-    return kitroot.project_root(kit_root, project=cwd)
-
+from kitlib.root import project_root  # re-export; sole ``def`` lives in kitlib.root
 
 def checkout_root(cwd: Path | None = None) -> Path:
     """Current checkout (the linked worktree when present); session/report scoped."""
@@ -59,7 +57,7 @@ def kit_prefix(kit_root: Path, cwd: Path | None = None) -> str:
     The prefix comes from ``kit.config.yaml: kit.root``, never from a path
     comparison: a vendored kit and its product share one git common root.
     """
-    root = kitconfig.kit_root_name(project_root(kit_root, cwd))
+    root = kitconfig.kit_root_name(project_root(kit_root, project=cwd))
     return "" if root in {"", "."} else f"{root}/"
 
 
@@ -463,7 +461,7 @@ def load_route_index(path: Path, root: Path | None = None) -> dict | None:
     path = Path(path)
     if not path.is_file():
         return None
-    base = Path(root) if root is not None else path.resolve().parents[2]
+    base = Path(root) if root is not None else KIT_ROOT
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except (OSError, yaml.YAMLError) as exc:

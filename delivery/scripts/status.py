@@ -40,6 +40,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 import cycle  # noqa: E402
+from kitlib import yamlish  # noqa: E402
 
 CONTRACT_VERSION = 1
 CONFIG_NAME = "kit.config.yaml"
@@ -285,14 +286,7 @@ def yaml_block(body: object, kind: str) -> dict:
     """Issue body içindeki ```yaml <kind> bloğu; yoksa/bozuksa {}."""
     if not isinstance(body, str):
         return {}
-    match = re.search(rf"```yaml\s+{kind}\s*\n(.*?)```", body, re.S)
-    if match is None:
-        return {}
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return {}
-    return data if isinstance(data, dict) else {}
+    return yamlish.parse_block(body, kind)
 
 
 def labels_of(issue: dict) -> set[str]:

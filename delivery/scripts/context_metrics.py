@@ -53,7 +53,7 @@ UNKNOWN = "unknown"
 UNMEASURED = "ölçülemedi"
 DISTRIBUTION_KEYS = ("0", "(0,0.25]", "(0.25,0.5]", "(0.5,1.0]", "unknown")
 METRICS_PATH = Path(".kit") / "context-metrics.jsonl"
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 INDEX_VERSION_RE = re.compile(r"^version:\s*(\S+)\s*$", re.M)
 FREQUENCY_VERSION = 1
 FREQUENCY_PATH = Path("delivery") / "context" / "frequency.yaml"

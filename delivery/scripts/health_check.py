@@ -25,7 +25,7 @@ import shutil
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 PROTOCOL = ROOT / "delivery" / "protocol" / "health-check.md"
 EXPECTED_ROWS = 16
 ROW_RE = re.compile(

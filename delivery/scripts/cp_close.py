@@ -17,8 +17,9 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib import yamlish  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
 
 import cycle  # noqa: E402
 import doctor  # noqa: E402
@@ -57,12 +58,12 @@ def issue_payload(repo: str, issue: int) -> dict:
 
 def load_evidence(path: Path) -> dict:
     text = path.read_text(encoding="utf-8")
-    match = re.search(r"```yaml\s+demir-kit-evidence\s*\n(.*?)```", text, re.S)
-    raw = match.group(1) if match else text
-    try:
-        data = yaml.safe_load(raw)
-    except yaml.YAMLError as exc:
-        raise SystemExit(f"cp_close: evidence YAML geçersiz — {exc}") from exc
+    data = yamlish.parse_block(text, "demir-kit-evidence")
+    if not data:
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError as exc:
+            raise SystemExit(f"cp_close: evidence YAML geçersiz — {exc}") from exc
     if not isinstance(data, dict):
         raise SystemExit("cp_close: evidence mapping olmalı")
     return data

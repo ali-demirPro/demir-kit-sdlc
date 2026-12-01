@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import profiles  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 
 # Çıktı sırası; adlar check_* fonksiyonlarının kebab-case karşılığıdır.
 CHECK_NAMES = (

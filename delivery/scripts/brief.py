@@ -19,8 +19,9 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib import yamlish  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
 
 import resolver  # noqa: E402
 import routing  # noqa: E402
@@ -272,12 +273,7 @@ FAIL_STATUS = "fail"
 OPEN_FINDING = "open"
 # The rejection section shares the 12 KB brief budget; keep it to one paragraph.
 REASON_LIMIT = 500
-EVIDENCE_BLOCK_RE = re.compile(
-    r"```yaml\s+demir-kit-evidence\s*\n(.*?)```", re.S
-)
-ACCEPT_BLOCK_RE = re.compile(r"```yaml\s+demir-kit-accept\s*\n(.*?)```", re.S)
 # Reviewer turunun tek biçimli kaydı (review_record.py yazar).
-REVIEW_BLOCK_RE = re.compile(r"```yaml\s+demir-kit-review\s*\n(.*?)```", re.S)
 REVIEW_REJECT = "revise_required"
 REVIEW_APPROVED = "approved"
 ACCEPT_APPROVED = "accepted"
@@ -440,9 +436,9 @@ def comment_rejection(comment: dict) -> dict | None:
     )
     at = str(comment.get("created_at") or "").strip() or "n/a"
 
-    for match in REVIEW_BLOCK_RE.finditer(body):
+    for raw in yamlish.iter_block_texts(body, "demir-kit-review"):
         try:
-            document = yaml.safe_load(match.group(1))
+            document = yamlish.load_text(raw)
         except yaml.YAMLError:
             continue
         if not isinstance(document, dict):
@@ -468,9 +464,9 @@ def comment_rejection(comment: dict) -> dict | None:
             "findings": _open_findings(document.get("findings")),
         }
 
-    for match in EVIDENCE_BLOCK_RE.finditer(body):
+    for raw in yamlish.iter_block_texts(body, "demir-kit-evidence"):
         try:
-            document = yaml.safe_load(match.group(1))
+            document = yamlish.load_text(raw)
         except yaml.YAMLError:
             continue
         if not isinstance(document, dict):
@@ -505,9 +501,9 @@ def comment_rejection(comment: dict) -> dict | None:
             "findings": _open_findings(document.get("findings")),
         }
 
-    for match in ACCEPT_BLOCK_RE.finditer(body):
+    for raw in yamlish.iter_block_texts(body, "demir-kit-accept"):
         try:
-            document = yaml.safe_load(match.group(1))
+            document = yamlish.load_text(raw)
         except yaml.YAMLError:
             continue
         if not isinstance(document, dict):
@@ -539,9 +535,9 @@ def comment_resolution(comment: dict) -> dict | None:
     if not isinstance(comment, dict):
         return None
     body = str(comment.get("body") or "")
-    for match in REVIEW_BLOCK_RE.finditer(body):
+    for raw in yamlish.iter_block_texts(body, "demir-kit-review"):
         try:
-            document = yaml.safe_load(match.group(1))
+            document = yamlish.load_text(raw)
         except yaml.YAMLError:
             continue
         if isinstance(document, dict) and str(
@@ -553,9 +549,9 @@ def comment_resolution(comment: dict) -> dict | None:
                 "reviewer": one_line(document.get("reviewer")) or None,
                 "commit": one_line(document.get("reviewed_commit")) or None,
             }
-    for match in ACCEPT_BLOCK_RE.finditer(body):
+    for raw in yamlish.iter_block_texts(body, "demir-kit-accept"):
         try:
-            document = yaml.safe_load(match.group(1))
+            document = yamlish.load_text(raw)
         except yaml.YAMLError:
             continue
         if isinstance(document, dict) and str(

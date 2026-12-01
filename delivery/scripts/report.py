@@ -14,9 +14,10 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
+from kitlib import yamlish  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
 import cycle  # noqa: E402
 import routing  # noqa: E402
 
@@ -52,13 +53,7 @@ def repo_name() -> str:
 
 
 def parse_children(body: str) -> list[int]:
-    match = re.search(r"```yaml\s+demir-kit-epic\s*\n(.*?)```", body, re.S)
-    if not match:
-        return []
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return []
+    data = yamlish.parse_block(body, "demir-kit-epic")
     children = data.get("children") or []
     return [int(item) for item in children if isinstance(item, int)]
 
@@ -66,20 +61,12 @@ def parse_children(body: str) -> list[int]:
 def parse_evidence(comments: list[dict]) -> list[dict]:
     records = []
     for comment in comments:
-        match = re.search(
-            r"```yaml\s+demir-kit-evidence\s*\n(.*?)```",
-            comment.get("body") or "",
-            re.S,
-        )
-        if not match:
+        record = yamlish.parse_block(comment.get("body") or "", "demir-kit-evidence")
+        if not record:
             continue
-        try:
-            record = yaml.safe_load(match.group(1)) or {}
-        except yaml.YAMLError:
-            continue
-        if isinstance(record, dict):
-            record["_created_at"] = comment.get("created_at")
-            records.append(record)
+        record = dict(record)
+        record["_created_at"] = comment.get("created_at")
+        records.append(record)
     return records
 
 

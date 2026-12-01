@@ -23,7 +23,7 @@ import yaml
 
 import schema_lite
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 ALLOW_DIRS = ("delivery", "skills")
 ALLOW_FILES = ("install.sh", "VERSION", "CHANGELOG.md", "README.md", ".gitignore")
 MANIFEST_NAME = "KIT-MANIFEST.json"

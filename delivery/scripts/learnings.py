@@ -52,7 +52,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("learnings: PyYAML required (python3 -m pip install pyyaml)")
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 WORK = ROOT / ".orchestration" / "learnings"
 RECORDS = WORK / "records.json"
 DIGEST = WORK / "digest.json"
