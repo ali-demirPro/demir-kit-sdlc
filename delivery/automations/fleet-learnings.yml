@@ -1,0 +1,17 @@
+# Filo öğrenim hasadı — varsayılan kapalı.
+name: "demir-kit fleet learnings"
+category: "kalite-ve-saglik"
+owner_role: "learning-curator"
+goal: "Tüm projelerden çıkan dersleri toplayıp ajansın ortak kurallarına dönüştürmek"
+trigger: "0 18 * * 5"
+timezone: "Europe/Istanbul"
+prompt: >-
+  `python3 demir-kit/delivery/scripts/learnings.py --harvest` ve `--digest`
+  çalıştır. İki veya daha fazla projede tekrar eden dersler için `--propose` ile
+  taslak öneri oluştur ve kısa Türkçe özet çıkar. Canlı kurallara insan onayı
+  olmadan doğrudan yazma.
+provider: "opencode2"
+model: "deepseek-v4.1-flash"
+effort: "low"
+precheck: "gh issue list --state all --label learning --json number -q '.[0].number'"
+reuse_session: false

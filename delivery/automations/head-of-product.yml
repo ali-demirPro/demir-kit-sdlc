@@ -1,0 +1,21 @@
+# Head of Product nöbetçi botu — varsayılan kapalı.
+name: "demir-kit head of product"
+category: "rol-sorumlulari"
+owner_role: "head-of-product"
+goal: "Yeni iş taleplerini süzmek, kapsamı netleştirmek ve insan onayı öncesi karar paketi hazırlamak"
+trigger: "0 */2 * * 1-5"
+timezone: "Europe/Istanbul"
+prompt: >-
+  `gh issue list --state open --label intake --json number,title` ve
+  `gh issue list --state open --label human-qa --json number,title` çıktılarını
+  incele. Kapsamı veya kabul kriteri eksik olan `intake` işlerine kısa Türkçe
+  netleştirme sorusu yaz; `human-qa` bekleyen işler için karar özetini hazırla.
+  Kendi başına onay verme, kod değiştirme.
+provider: "antigravity"
+bot: "Pilot"
+agent: "antigravity"
+model: "neon"
+effort: "medium"
+runs_in: "new"
+precheck: "gh issue list --state open --json number -q '.[0].number'"
+reuse_session: false

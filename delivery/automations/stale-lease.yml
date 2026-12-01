@@ -1,5 +1,8 @@
 # Stale lease temizliği — varsayılan kapalı.
 name: "demir-kit stale lease"
+category: "hat-bakimi"
+owner_role: "coo-operator"
+goal: "Takılı kalan işleri serbest bırakıp üretim hattının akışını korumak"
 trigger: "0 9 * * 1-5"
 timezone: "Europe/Istanbul"
 prompt: >-
@@ -7,5 +10,7 @@ prompt: >-
   olan leaf varsa `next-leaf.py --release --issue N --reason "stale lease"`
   ile bırak ve issue'ya kısa Türkçe bir not yaz. Yeni iş başlatma, kod değiştirme.
 provider: "opencode2"
+model: "deepseek-v4.1-flash"
+effort: "low"
 precheck: "python3 demir-kit/delivery/scripts/next-leaf.py --list"
 reuse_session: false
