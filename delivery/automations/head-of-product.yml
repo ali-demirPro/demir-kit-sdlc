@@ -11,10 +11,10 @@ prompt: >-
   incele. Kapsamı veya kabul kriteri eksik olan `intake` işlerine kısa Türkçe
   netleştirme sorusu yaz; `human-qa` bekleyen işler için karar özetini hazırla.
   Kendi başına onay verme, kod değiştirme.
-provider: "antigravity"
+provider: "cursor"
 bot: "Pilot"
-agent: "antigravity"
-model: "neon"
+agent: "cursor"
+model: "grok-4.7"
 effort: "medium"
 runs_in: "new"
 precheck: "gh issue list --state open --json number -q '.[0].number'"
