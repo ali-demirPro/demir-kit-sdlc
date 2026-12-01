@@ -11,6 +11,9 @@ prompt: >-
   `cost-and-tiers.md` ile uyumsuzluk varsa kısa Türkçe özet ve `AR-*` bulgusu
   yaz. Kaynak kod değiştirme, kendi başına onay verme.
 provider: "antigravity"
+# Sohbet botu Orca'da onaylandıktan sonra create/bind ile bağlanır:
+# bot: "Architect"
+# agent: "antigravity"
 model: "neon"
 effort: "high"
 precheck: "gh issue list --state open --label architect-revise --json number -q '.[0].number'"

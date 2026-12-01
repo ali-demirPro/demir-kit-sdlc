@@ -34,6 +34,29 @@ Bu klasördeki tüm şablonlar **varsayılan olarak kapalı** (`--disabled`) kur
 | `weekly-audit` | Maliyet Denetçisi | Tüm projelerde harcanan zamanı, maliyeti ve asılı oturumları raporlar |
 | `weekly-report` | Ürün Lideri | Açık projelerin teslimat hızını, engellerini ve maliyetini haftalık özetler |
 
+## Orca'da nerede görünür?
+
+Orca arayüzünde iki ayrı liste vardır; karışınca “yeni bot yok” sanılır:
+
+| Ne kuruldu? | Orca'da nerede? | Şu an sende |
+|---|---|---|
+| **Sohbet botu** (Pilot, Mimar, Hat Operatörü…) | Sol panel · Botlar | 3 bot: Pilot, Growth Marketer, Design Lead |
+| **Zamanlanmış görev** (`demir-kit …` isimli) | Automations / zamanlayıcı listesi | **12 görev**, çoğu açık |
+
+Dört görev mevcut sohbet botlarına bağlı (`head-of-product`, `weekly-report` → Pilot; `design-watch` → Design Lead; `marketing-watch` → Growth Marketer). Diğer sekiz görev arka planda çalışır; sohbet listesinde yeni isim görünmez.
+
+**Architect** ve **Factory Ops** sohbet botları önceki oturumda terminalden açılmaya çalışıldı; Orca yalnızca bir botun sohbetinden “yeni bot öneri kartı” kabul eder. Terminalden `orca bot create --offer` bu yüzden reddedildi.
+
+### Eksik iki sohbet botunu açmak
+
+1. Orca'da **Pilot** sohbetini aç.
+2. Şunu yaz: *“İki yeni bot öner: **Architect** (mimari sınır denetimi, architect-watch görevini bu botta çalıştır) ve **Factory Ops** (stale-lease, approval-sweep, pr-queue, worktree-hygiene, weekly-doctor, weekly-audit, fleet-learnings görevlerini bu botta topla).”*
+3. Çıkan kartlarda **Create bot** de.
+
+Botlar onaylandıktan sonra ilgili görevleri `architect-watch.yml` içindeki yorumdaki gibi `bot: "Architect"` satırını etkinleştirip görevi silip yeniden `create --apply --enable` ile kurabilirsin; ya da Orca'dan `automations edit` ile mevcut görevi o bota bağlarsın.
+
+Şablonlarda `bot: "Architect"` / `bot: "Factory Ops"` varken Orca'da o isimde sohbet botu yoksa `create --apply` başarısız olur — önce karttan botu oluştur.
+
 ## Pilot: sohbet vs derin düşünme
 
 Pilot senin en çok konuşacağın kapı; **Neon güçlü ama kota/limit yakan model**. Kurgu iki katmanlıdır:
