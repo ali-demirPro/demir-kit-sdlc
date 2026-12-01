@@ -895,7 +895,9 @@ class TokenTests(unittest.TestCase):
                 "time": {"created": 0, "updated": 2000},
             }
             with patch.object(
-                context_metrics.usage, "project_root", return_value=other
+                context_metrics.usage.kitroot,
+                "project_root",
+                return_value=other,
             ), patch.object(
                 context_metrics.usage, "api_session_info", return_value=current
             ):

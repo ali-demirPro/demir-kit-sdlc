@@ -120,7 +120,7 @@ class MainTests(unittest.TestCase):
         ), mock.patch.object(
             next_leaf.process_gate, "dirty_sources", return_value=[]
         ), mock.patch.object(
-            next_leaf.epic_worktree, "project_root", return_value=ROOT
+            next_leaf.routing, "project_root", return_value=ROOT
         ), mock.patch.object(sys, "argv", ["next-leaf.py", "--list"]), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = next_leaf.main()
@@ -136,7 +136,7 @@ class MainTests(unittest.TestCase):
         ), mock.patch.object(
             next_leaf.process_gate, "dirty_sources", return_value=[]
         ), mock.patch.object(
-            next_leaf.epic_worktree, "project_root", return_value=ROOT
+            next_leaf.routing, "project_root", return_value=ROOT
         ), mock.patch.object(sys, "argv", ["next-leaf.py", "--list", "--json"]), \
              contextlib.redirect_stdout(out):
             code = next_leaf.main()
@@ -157,7 +157,7 @@ class MainTests(unittest.TestCase):
         ), mock.patch.object(
             next_leaf.process_gate, "dirty_sources", return_value=[]
         ), mock.patch.object(
-            next_leaf.epic_worktree, "project_root", return_value=ROOT
+            next_leaf.routing, "project_root", return_value=ROOT
         ), mock.patch.object(sys, "argv", ["next-leaf.py", "--list"]), \
              contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = next_leaf.main()

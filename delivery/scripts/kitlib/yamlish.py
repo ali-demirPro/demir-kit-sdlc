@@ -54,9 +54,9 @@ def findall_blocks(text: str, tag: str) -> list[dict]:
     blocks: list[dict] = []
     for raw in iter_block_texts(text, tag):
         try:
-            data = parse_text(raw)
+            data = load_text(raw)
         except yaml.YAMLError:
-            data = {}
+            continue
         if isinstance(data, dict):
             blocks.append(data)
     return blocks

@@ -2024,7 +2024,7 @@ class NoCopiedSourceTests(unittest.TestCase):
                 imported.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom) and node.module:
                 imported.add(node.module.split(".")[0])
-        allowed = set(sys.stdlib_module_names) | {"yaml", "schema_lite"}
+        allowed = set(sys.stdlib_module_names) | {"yaml", "schema_lite", "kitlib"}
         self.assertEqual(imported - allowed, set(), imported - allowed)
         lowered = source.lower()
         self.assertNotIn("withgauge", lowered)

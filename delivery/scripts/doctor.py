@@ -1429,6 +1429,8 @@ def check_issue(
                 error(f"issue #{number}: via timeout onayı notesuz")
 
     closure_blocks = yamlish.findall_blocks(combined, "demir-kit-closure")
+    if yamlish.has_block(combined, "demir-kit-closure") and not closure_blocks:
+        error(f"issue #{number}: closure blok mapping değil")
     if "epic-done" in labels and not closure_blocks:
         error(f"issue #{number}: epic-done ama closure bloğu yok")
     if closure_blocks:
