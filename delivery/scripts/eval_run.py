@@ -27,7 +27,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, Iterable
 
-KIT_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib.paths import KIT_ROOT  # noqa: E402
 DEFAULT_EPOCH = "1970-01-01T00:00:00+00:00"
 SANDBOX_MODES = {"none", "clone", "copy"}
 EVIDENCE_FILES = (

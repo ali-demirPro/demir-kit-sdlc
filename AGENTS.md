@@ -2,7 +2,7 @@
 
 ## Repo
 
-demir-kit 2.65 — delivery-first agent system. Docs, YAML and small bash/python
+demir-kit 2.67 — delivery-first agent system. Docs, YAML and small bash/python
 scripts; Python unittest suite and CI, no app build system or package manager.
 "Correct" means the contract, registry, schemas and policies agree — `doctor.sh`
 decides.
@@ -37,7 +37,7 @@ python3 -m unittest discover -s delivery/tests  # test suite
 ./delivery/scripts/adapt.py --add platform.android  # capability diff; --apply writes .kit/capabilities.yaml
 ./delivery/scripts/eval.py --check           # eval scenarios (10+ per variant)
 ./delivery/scripts/detect.py --project . --json # project fingerprint
-./delivery/scripts/learnings.py --all       # fleet öğrenim federasyonu
+python3 delivery/scripts/learnings.py --all     # fleet öğrenim federasyonu
 ./delivery/scripts/init.py --project . --apply # project wiring
 ./delivery/scripts/vendor_sync.sh --target ../Product --check
 ./delivery/scripts/vendor_sync.sh --target ../Product --apply

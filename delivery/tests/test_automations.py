@@ -20,10 +20,30 @@ spec.loader.exec_module(automations)
 class AutomationTests(unittest.TestCase):
     def test_templates_exist(self) -> None:
         names = {path.stem for path in automations.TEMPLATES.glob("*.y*ml")}
-        self.assertIn("stale-lease", names)
-        self.assertIn("weekly-doctor", names)
-        self.assertIn("pr-queue", names)
-        self.assertIn("weekly-report", names)
+        expected = {
+            "stale-lease",
+            "weekly-doctor",
+            "pr-queue",
+            "weekly-report",
+            "weekly-audit",
+            "head-of-product",
+            "architect-watch",
+            "design-watch",
+            "marketing-watch",
+            "approval-sweep",
+            "worktree-hygiene",
+            "fleet-learnings",
+        }
+        self.assertTrue(expected.issubset(names))
+
+    def test_templates_have_category_and_owner_role(self) -> None:
+        for path in automations.TEMPLATES.glob("*.y*ml"):
+            template = automations.load_template(path.stem)
+            self.assertTrue(template.get("category"), f"{path.name} missing category")
+            self.assertTrue(template.get("owner_role"), f"{path.name} missing owner_role")
+            self.assertTrue(template.get("goal"), f"{path.name} missing goal")
+            command = automations.create_command(template, enable=False)
+            self.assertIn("--disabled", command)
 
     def test_create_is_disabled_by_default(self) -> None:
         command = automations.create_command(
@@ -59,6 +79,16 @@ class AutomationTests(unittest.TestCase):
         self.assertEqual(template["provider"], "opencode2")
         command = automations.create_command(template, enable=False)
         self.assertIn("--precheck", command)
+
+    def test_bot_template_passes_bot_model_and_effort(self) -> None:
+        template = automations.load_template("head-of-product")
+        command = automations.create_command(template, enable=False)
+        self.assertIn("--bot", command)
+        self.assertIn("Pilot", command)
+        self.assertIn("--model", command)
+        self.assertIn("grok-4.7", command)
+        self.assertIn("--effort", command)
+        self.assertIn("medium", command)
 
 
 if __name__ == "__main__":

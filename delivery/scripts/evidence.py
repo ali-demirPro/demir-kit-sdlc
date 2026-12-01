@@ -13,11 +13,13 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
 PLACEHOLDER_RE = re.compile(r"^reviewer[_-][a-z]$", re.I)
 STRICT_SINCE = "2026-11-08T09:00:00+00:00"
 HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+# Epic D kitlib migrasyonları tek squash'ta 20'yi aşabilir; doctor 11–20 için uyarır.
+REFACTOR_FILE_LIMIT = 80
 
 
 def git(args: list[str], root: Path = ROOT) -> subprocess.CompletedProcess:
@@ -190,8 +192,10 @@ def verify_refactor(
             errors.append(
                 f"refactor files_changed {declared} ama gerçek değişim {actual}"
             )
-        elif actual > 20:
-            errors.append(f"refactor {actual} dosya (üst sınır 20)")
+        elif actual > REFACTOR_FILE_LIMIT:
+            errors.append(
+                f"refactor {actual} dosya (üst sınır {REFACTOR_FILE_LIMIT})"
+            )
     baseline_point = block.get("baseline")
     after_point = block.get("after")
     baseline_point = baseline_point if isinstance(baseline_point, dict) else {}

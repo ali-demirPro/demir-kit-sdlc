@@ -1,3 +1,33 @@
+# Changelog
+
+## 2.67.0 — 2026-11-21
+
+- **Superpowers Faz 1 (Epic S, #386)** — `obra/superpowers` v7.0.2 (MIT)
+  yönteminden seçmeli üç disiplin kardeş doküman olarak eklendi; yeni state,
+  script veya şema yok.
+- **Skill yazımı** — `delivery/policies/skill-writing/` altında
+  `discovery.md` (description = ne zaman, isim, token bütçesi),
+  `bulletproofing.md` (kaçış yolları, gerekçe tablosu) ve `pressure-evals.md`
+  (RED-GREEN-REFACTOR ile baskı testi; `eval.py` zorunluluğu getirmez).
+- **TDD ve kanıt** — `skills/behavior-gate/` altında `tdd-discipline.md`
+  (kırmızı-önce, testten önce yazılan kodu sil, tüm suite) ve `verification.md`
+  (taze kanıt olmadan tamamlık iddiası yok).
+- **Review fix-loop** — `skills/adversarial-review/fix-loop.md`: tur 1–3 aynı
+  implementer, tur 4–5 taze implementer + daha yetkin model, controller
+  düzeltmez, 5. tur sonrası karar defteri.
+- Sürüm 2.67.0.
+
+## 2.65.1 — 2026-11-11
+
+- **Orca eklentisi çökmesi (düzeltme)** — `activate` ilk durum taramasını
+  beklemez; çok sayıda workspace'te `status.py --json` 10 sn'yi aşınca Orca
+  işçiyi "hazır olmadı" diye 3 kez yeniden başlatıp `errored` bırakıyordu. İlk
+  tarama arka planda koşar, panel isteği uçuştaki tura katılır.
+- **Worktree tekrarı** — aynı deponun ana checkout ve epic worktree'leri
+  `git-common-dir` ile tek taramaya iner; `status.py` ve içindeki `gh` çağrısı
+  worktree sayısıyla çoğalmaz.
+- Sürüm 2.65.1.
+
 ## 2.65.0 — 2026-11-10
 
 - **Kit manifesti (Epic P5, #337)** — `vendor_sync.py --seal` deterministik
@@ -34,10 +64,6 @@
   (`DEMIR_KIT_DOCTOR_IGNORE_INSTALLED=1`), `seal_lint` `.ts`/`orca plugin`
   izlerini kanıt sayar.
 - Sürüm 2.64.0.
-
-# Changelog
-
-## 2.64.0 — 2026-11-10
 
 - **Onay bağlama (Epic #292, #333)** — `demir-kit-accept` bloğu artık
   `binding_sha256` + `binding_base` taşır: seal gövdesi + onay anındaki taban

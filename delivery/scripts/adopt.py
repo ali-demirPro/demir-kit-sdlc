@@ -19,7 +19,7 @@ import standards as standards_mod  # noqa: E402
 import vendor_sync  # noqa: E402
 import verify as verify_mod  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 
 
 def kit_root(project: Path, init_plan: dict | None = None) -> Path:

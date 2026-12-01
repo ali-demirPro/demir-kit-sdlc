@@ -25,7 +25,7 @@ try:
 except ImportError:  # pragma: no cover
     sys.exit("skill_scope: PyYAML required (python3 -m pip install pyyaml)")
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

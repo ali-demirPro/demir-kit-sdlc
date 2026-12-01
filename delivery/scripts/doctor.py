@@ -62,13 +62,13 @@ from doctor_surfaces import (  # noqa: E402, F401
     surface_gate_warnings,
 )
 import routing  # noqa: E402
+from kitlib import yamlish  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
 
 try:
     import yaml
 except ImportError:  # pragma: no cover
     sys.exit("doctor: PyYAML required (python3 -m pip install pyyaml)")
-
-ROOT = Path(__file__).resolve().parents[2]
 DELIVERY = ROOT / "delivery"
 
 ERRORS: list[str] = []
@@ -607,15 +607,14 @@ def check_unsealed_work(root: Path = ROOT) -> None:
     for message in errors: error(message)
     for message in warnings: warn(message)
 
+def check_changelog(root: Path, version: str) -> None:
+    doctor_version.check_changelog(root, version, error, warn)
+
+
 def check_version() -> None:
     check("version")
     version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    match = re.search(r"^##\s+(\d+\.\d+\.\d+)", changelog, re.M)
-    if not match:
-        error("CHANGELOG.md: sürüm başlığı bulunamadı")
-    elif match.group(1) != version:
-        error(f"VERSION ({version}) ≠ CHANGELOG ({match.group(1)})")
+    doctor_version.check_changelog(ROOT, version, error, warn)
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     if f"**{version}**" not in readme:
         warn(f"README.md sürüm başlığı {version} değil")
@@ -818,12 +817,12 @@ def check_issue_body(
     evidence_text: str | None = None,
 ) -> None:
     check("issue seal")
-    match = re.search(r"```yaml\s+demir-kit\s*\n(.*?)```", body, re.S)
-    if not match:
+    raw = yamlish.block_text(body, "demir-kit")
+    if raw is None:
         error("issue: `yaml demir-kit` bloğu yok")
         return
     try:
-        data = yaml.safe_load(match.group(1)) or {}
+        data = yaml.safe_load(raw) or {}
     except yaml.YAMLError as exc:
         error(f"issue: seal YAML geçersiz — {exc}")
         return
@@ -1075,11 +1074,11 @@ def check_issue_body(
         evidence: dict[str, dict] = {}
         blocks = [evidence_text] if evidence_text is not None else (comments or [])
         for comment in blocks:
-            block = re.search(r"```yaml\s+demir-kit-evidence\s*\n(.*?)```", comment, re.S)
-            if not block:
+            raw = yamlish.block_text(comment, "demir-kit-evidence")
+            if raw is None:
                 continue
             try:
-                record = yaml.safe_load(block.group(1)) or {}
+                record = yaml.safe_load(raw) or {}
             except yaml.YAMLError as exc:
                 error(f"evidence: YAML geçersiz — {exc}")
                 continue
@@ -1392,7 +1391,7 @@ def check_issue(
     )
     for message in doctor_approval.check_issue_extras(number, body, comments, root, evidence_text):
         error(message)
-    if re.search(r"```yaml\s+demir-kit\s*\n", body):
+    if yamlish.has_block(body, "demir-kit"):
         check_issue_body(
             body,
             labels,
@@ -1411,11 +1410,11 @@ def check_issue(
     )
     for message in seal_lint.validate_epic_record(body, labels, child_labels):
         error(f"issue #{number}: {message}")
-    epic_block = re.search(r"```yaml\s+demir-kit-epic\s*\n(.*?)```", body, re.S)
-    if epic_block:
+    epic_raw = yamlish.block_text(body, "demir-kit-epic")
+    if epic_raw is not None:
         schema = load_json(DELIVERY / "schemas" / "epic.schema.json")
         try:
-            record = yaml.safe_load(epic_block.group(1)) or {}
+            record = yaml.safe_load(epic_raw) or {}
         except yaml.YAMLError as exc:
             error(f"issue #{number}: epic YAML geçersiz — {exc}")
             record = None
@@ -1423,34 +1422,20 @@ def check_issue(
             for message in validate_schema(record, schema, "epic"):
                 error(message)
 
-    timeout_blocks = re.findall(
-        r"```yaml\s+demir-kit-accept\s*\n(.*?)```",
-        "\n".join([payload.get("body", "")] + bodies),
-        re.S,
-    )
-    for raw in timeout_blocks:
-        try:
-            record = yaml.safe_load(raw) or {}
-        except yaml.YAMLError:
-            continue
-        if isinstance(record, dict) and record.get("via") == "timeout":
+    combined = "\n".join([payload.get("body", "")] + bodies)
+    for record in yamlish.findall_blocks(combined, "demir-kit-accept"):
+        if record.get("via") == "timeout":
             if not str(record.get("note") or "").strip():
                 error(f"issue #{number}: via timeout onayı notesuz")
 
-    closure_blocks = re.findall(
-        r"```yaml\s+demir-kit-closure\s*\n(.*?)```",
-        "\n".join([payload.get("body", "")] + bodies),
-        re.S,
-    )
+    closure_blocks = yamlish.findall_blocks(combined, "demir-kit-closure")
+    if yamlish.has_block(combined, "demir-kit-closure") and not closure_blocks:
+        error(f"issue #{number}: closure blok mapping değil")
     if "epic-done" in labels and not closure_blocks:
         error(f"issue #{number}: epic-done ama closure bloğu yok")
     if closure_blocks:
         schema = load_json(DELIVERY / "schemas" / "closure.schema.json")
-        try:
-            record = yaml.safe_load(closure_blocks[-1]) or {}
-        except yaml.YAMLError as exc:
-            error(f"issue #{number}: closure YAML geçersiz — {exc}")
-            record = None
+        record = closure_blocks[-1]
         if not isinstance(record, dict):
             error(f"issue #{number}: closure blok mapping değil")
         else:
@@ -1467,23 +1452,15 @@ def check_issue(
                 )
 
     if "epic-done" in actual_labels:
-        epic_record = None
-        if epic_block:
-            try:
-                epic_record = yaml.safe_load(epic_block.group(1)) or {}
-            except yaml.YAMLError:
-                epic_record = None
+        epic_record = (
+            yamlish.parse_block(body, "demir-kit-epic") if epic_raw is not None else {}
+        )
         children = [
             int(item)
             for item in (epic_record or {}).get("children") or []
             if isinstance(item, int)
         ]
-        closure_value = None
-        if closure_blocks:
-            try:
-                closure_value = yaml.safe_load(closure_blocks[-1]) or {}
-            except yaml.YAMLError:
-                closure_value = None
+        closure_value = closure_blocks[-1] if closure_blocks else None
         metrics = (
             closure_value.get("metrics")
             if isinstance(closure_value, dict)

@@ -24,8 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import approvals  # noqa: E402
 import cycle  # noqa: E402
-
-REQUEST_RE = re.compile(r"```yaml\s+demir-kit-request\s*\n(.*?)```", re.S)
+from kitlib import yamlish  # noqa: E402
 TIMEOUTS = {"low": 60, "medium": 60, "high": 240, "critical": 0, "irreversible": 0}
 LABEL = "approval-timeout"
 
@@ -54,10 +53,9 @@ def request_block(comments: list[dict]) -> dict | None:
     """Latest request block that carries a deadline."""
     found = None
     for comment in comments:
-        match = REQUEST_RE.search(comment.get("body") or "")
-        if not match:
+        data = yamlish.parse_block(comment.get("body") or "", "demir-kit-request")
+        if not data:
             continue
-        data = _yaml(match.group(1))
         if data.get("deadline"):
             found = data
     return found
@@ -65,10 +63,10 @@ def request_block(comments: list[dict]) -> dict | None:
 
 def already_timed_out(comments: list[dict], asked_at: datetime | None) -> bool:
     for comment in comments:
-        match = re.search(r"```yaml\s+demir-kit-accept\s*\n(.*?)```", comment.get("body") or "", re.S)
-        if not match:
+        data = yamlish.parse_block(comment.get("body") or "", "demir-kit-accept")
+        if not data:
             continue
-        if _yaml(match.group(1)).get("via") != "timeout":
+        if data.get("via") != "timeout":
             continue
         created = parse_ts(comment.get("created_at"))
         if not asked_at or not created or created >= asked_at:
@@ -177,10 +175,10 @@ def repo_name(project: Path) -> str:
 def risk_of(body: str) -> str | None:
     if "human_gate: irreversible" in body:
         return "irreversible"
-    match = re.search(r"```yaml\s+demir-kit\s*\n(.*?)```", body, re.S)
-    if not match:
+    data = yamlish.parse_block(body, "demir-kit")
+    if not data:
         return None
-    level = ((_yaml(match.group(1)).get("risk") or {}).get("level"))
+    level = ((data.get("risk") or {}).get("level"))
     return str(level) if level else None
 
 

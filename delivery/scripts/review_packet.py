@@ -20,8 +20,9 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib import yamlish  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
 
 import brief  # noqa: E402
 import cycle  # noqa: E402
@@ -53,18 +54,11 @@ def git(args: list[str]) -> str:
 
 
 def evidence_blocks(comments: list[dict]) -> list[dict]:
-    records = []
+    records: list[dict] = []
     for comment in comments:
-        body = comment.get("body") or ""
-        for block in re.findall(
-            r"```yaml\s+demir-kit-evidence\s*\n(.*?)```", body, re.S
-        ):
-            try:
-                data = yaml.safe_load(block) or {}
-            except yaml.YAMLError:
-                continue
-            if isinstance(data, dict):
-                records.append(data)
+        records.extend(
+            yamlish.findall_blocks(comment.get("body") or "", "demir-kit-evidence")
+        )
     return records
 
 
