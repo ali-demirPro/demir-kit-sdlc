@@ -21,8 +21,8 @@ from pathlib import Path
 
 import yaml
 
-ACCEPT_RE = re.compile(r"```yaml\s+demir-kit-accept\s*\n(.*?)```", re.S)
-SEAL_RE = re.compile(r"```yaml\s+demir-kit\s*\n(.*?)```", re.S)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib import yamlish  # noqa: E402
 HUMAN_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
 BINDING_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
@@ -49,20 +49,13 @@ def is_human(comment: dict) -> bool:
 
 
 def acceptance_block(comment: dict) -> dict | None:
-    match = ACCEPT_RE.search(comment.get("body") or "")
-    if not match:
-        return None
-    try:
-        data = yaml.safe_load(match.group(1)) or {}
-    except yaml.YAMLError:
-        return None
-    return data if isinstance(data, dict) else None
+    data = yamlish.parse_block(comment.get("body") or "", "demir-kit-accept")
+    return data or None
 
 
 def _canonical_seal(body: str) -> str:
     """Canonical text of the ``demir-kit`` seal block; formatting-independent."""
-    match = SEAL_RE.search(body or "")
-    text = match.group(1) if match else (body or "")
+    text = yamlish.block_text(body or "", "demir-kit") or (body or "")
     try:
         data = yaml.safe_load(text) or {}
     except yaml.YAMLError:

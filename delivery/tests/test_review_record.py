@@ -49,9 +49,10 @@ class ReviewRecordTests(unittest.TestCase):
     def test_body_is_the_parser_contract(self) -> None:
         body = review_record.comment_body(self.record())
         self.assertIn("```yaml\ndemir-kit-review", body)
-        block = brief.REVIEW_BLOCK_RE.search(body)
-        self.assertIsNotNone(block)
-        data = yaml.safe_load(block.group(1))
+        from kitlib import yamlish
+
+        data = yamlish.parse_block(body, "demir-kit-review")
+        self.assertTrue(data)
         self.assertEqual(data["issue"], 335)
         self.assertEqual(data["cp"], "CP-1")
         self.assertEqual(data["verdict"], "revise_required")

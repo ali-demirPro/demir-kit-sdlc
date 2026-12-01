@@ -22,7 +22,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
@@ -36,7 +36,7 @@ class WorktreeError(RuntimeError):
     """A worktree precondition failed; the caller must block source work."""
 
 
-def project_root(project: Path | None = None) -> Path:
+def _resolve_project(project: Path | None = None) -> Path:
     return Path(project).resolve() if project else routing.project_root(ROOT)
 
 
@@ -135,12 +135,12 @@ def set_metadata(project: Path, epic: int) -> None:
 
 
 def ps(project: Path | None = None) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     return orca_json(["worktree", "ps", "--json"], project) or {}
 
 
 def set_base_ref(project: Path | None = None, ref: str = "origin/main") -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     top = toplevel(project)
     rid = repo_id(project)
     if not rid:
@@ -155,7 +155,7 @@ def set_base_ref(project: Path | None = None, ref: str = "origin/main") -> dict:
 
 
 def link_reference(project: Path | None, epic: int, url: str) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     payload = orca_json(
         [
             "reference",
@@ -415,7 +415,7 @@ def ensure(
     project: Path | None = None,
     create: bool = True,
 ) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     name = epic_name(epic)
     state = load_state(project, epic)
     if state.get("path") and Path(state["path"]).exists():
@@ -488,7 +488,7 @@ def ensure(
 
 
 def check(epic: int, project: Path | None = None) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     if not epic_worktree_enabled(project):
         return {"ok": True, "mode": "disabled", "epic": epic, "reason": "epic_worktree kapalı"}
 
@@ -548,7 +548,7 @@ def check(epic: int, project: Path | None = None) -> dict:
 
 
 def sync(epic: int, project: Path | None = None, remote: str = "origin") -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     state = load_state(project, epic)
     path = Path(str(state.get("path") or ""))
     if not path.is_dir():
@@ -580,7 +580,7 @@ def remove(
     force: bool = False,
     keep_branch: bool = False,
 ) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     state = load_state(project, epic)
     name = epic_name(epic)
     path = Path(str(state.get("path") or ""))
@@ -638,7 +638,7 @@ def _issue_state(project: Path, epic: int) -> str:
 
 
 def prune(project: Path | None = None, apply: bool = False) -> list[dict]:
-    project = project_root(project)
+    project = _resolve_project(project)
     if not orca_available(project):
         raise WorktreeError("Orca yok; prune yalnız Orca worktree'leri için")
     actions = []

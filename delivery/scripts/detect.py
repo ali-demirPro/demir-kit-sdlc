@@ -12,7 +12,7 @@ from pathlib import Path
 
 import standards as standards_mod
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 RISK_NAMES = ("auth", "payments", "billing", "migrations", "security")
 APP_DIRS = ("src", "app", "lib", "web", "api", "server", "ios", "android", "packages")
 

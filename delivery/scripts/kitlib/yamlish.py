@@ -43,6 +43,25 @@ def parse_text(raw: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def iter_block_texts(text: str, tag: str):
+    """Yield inner YAML text for every fenced block with ``tag``."""
+    for match in _pattern(tag).finditer(text or ""):
+        yield match.group(1)
+
+
+def findall_blocks(text: str, tag: str) -> list[dict]:
+    """Parse every ``yaml <tag>`` block in ``text`` into mappings."""
+    blocks: list[dict] = []
+    for raw in iter_block_texts(text, tag):
+        try:
+            data = load_text(raw)
+        except yaml.YAMLError:
+            continue
+        if isinstance(data, dict):
+            blocks.append(data)
+    return blocks
+
+
 def parse_block(text: str, tag: str) -> dict:
     """Parse the first ``yaml <tag>`` fenced block into a dict.
 

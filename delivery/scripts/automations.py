@@ -16,12 +16,11 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from kitlib import root as kitroot  # noqa: E402
+from kitlib.paths import KIT_ROOT as ROOT  # noqa: E402
+
 TEMPLATES = ROOT / "delivery" / "automations"
-
-
-def project_root(project: Path | None = None) -> Path:
-    return Path(project).resolve() if project else Path.cwd()
 
 
 def orca(args: list[str], project: Path) -> dict:
@@ -150,7 +149,11 @@ def main() -> int:
     remove_p.add_argument("--id", required=True)
 
     args = parser.parse_args()
-    project = project_root(args.project)
+    project = (
+        Path(args.project).resolve()
+        if args.project
+        else kitroot.project_root(ROOT)
+    )
     try:
         if args.command == "templates":
             paths = sorted(

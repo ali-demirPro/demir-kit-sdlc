@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import risk_filter as risk_filter_lib  # noqa: E402
 import rigor as rigor_lib  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 PROFILE_DIR = ROOT / "delivery" / "profiles"
 REGISTRY = ROOT / "delivery" / "registry.yaml"
 SELF = Path(__file__).resolve()

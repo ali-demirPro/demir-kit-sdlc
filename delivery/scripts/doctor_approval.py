@@ -16,8 +16,7 @@ import yaml
 
 import approvals as approvals_lib
 import evidence as evidence_lib
-
-EVIDENCE_RE = re.compile(r"```yaml\s+demir-kit-evidence\s*\n(.*?)```", re.S)
+from kitlib import yamlish
 
 
 def check_binding(
@@ -48,13 +47,7 @@ def evidence_head_errors(
         else [comment.get("body") or "" for comment in comments]
     )
     for body in bodies:
-        for raw in EVIDENCE_RE.findall(body):
-            try:
-                record = yaml.safe_load(raw) or {}
-            except yaml.YAMLError:
-                continue
-            if not isinstance(record, dict):
-                continue
+        for record in yamlish.findall_blocks(body, "demir-kit-evidence"):
             verification = record.get("verification")
             if not isinstance(verification, dict):
                 continue

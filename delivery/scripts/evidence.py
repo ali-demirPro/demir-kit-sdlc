@@ -13,7 +13,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
 PLACEHOLDER_RE = re.compile(r"^reviewer[_-][a-z]$", re.I)
 STRICT_SINCE = "2026-11-08T09:00:00+00:00"

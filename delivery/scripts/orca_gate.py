@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
@@ -25,7 +25,7 @@ import epic_worktree  # noqa: E402
 import routing  # noqa: E402
 
 
-def project_root(project: Path | None = None) -> Path:
+def _resolve_project(project: Path | None = None) -> Path:
     return Path(project).resolve() if project else routing.project_root(ROOT)
 
 
@@ -86,7 +86,7 @@ def degrade_record(project: Path, issue: int) -> dict | None:
 
 
 def evaluate(project: Path, issue: dict) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     if not epic_worktree.epic_worktree_enabled(project):
         return {
             "ok": True,
@@ -262,7 +262,7 @@ def send(
 
 
 def record_degrade(project: Path, issue: int, reason: str) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     repo = repo_name(project)
     if not repo:
         raise RuntimeError("tracker.repo yok; degrade kaydı yazılamıyor")

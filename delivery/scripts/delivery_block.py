@@ -13,7 +13,7 @@ import re
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 START = "<!-- demir-kit:delivery:start -->"
 END = "<!-- demir-kit:delivery:end -->"
 

@@ -11,4 +11,4 @@ The package owns the single copies of the rules scripts used to duplicate:
 
 from __future__ import annotations
 
-__all__ = ["comments", "config", "gh", "root", "yamlish"]
+__all__ = ["comments", "config", "gh", "paths", "root", "yamlish"]

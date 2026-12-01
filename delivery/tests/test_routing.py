@@ -43,24 +43,24 @@ class YamlishTests(unittest.TestCase):
 
     # First-pass modules that parse fenced blocks. Each must call the shared
     # parser; usage/cycle carry no YAML block parser at all.
-    PARSER_CALLERS = ("routing.py", "next-leaf.py", "closure.py")
-
-    # D-2 (#374) migrates these remaining inline copies. The exact set is the
-    # AC-3 measurement: a new copy makes this test red, and so does removing a
-    # copy without moving it into the caller set above.
-    BACKLOG = {
+    PARSER_CALLERS = (
         "approval_sweep.py",
         "approvals.py",
         "brief.py",
+        "closure.py",
         "cp_close.py",
         "doctor.py",
         "doctor_approval.py",
+        "next-leaf.py",
         "report.py",
         "review_packet.py",
+        "routing.py",
         "seal_lint.py",
         "status.py",
         "transition.py",
-    }
+    )
+
+    BACKLOG: set[str] = set()
 
     INLINE_PARSER = re.compile(r"```yaml\\s\+[^\n]*\(\.\*\?\)")
 
@@ -97,7 +97,14 @@ class YamlishTests(unittest.TestCase):
     def test_first_pass_modules_call_the_shared_parser(self) -> None:
         for name in self.PARSER_CALLERS:
             text = (SCRIPTS / name).read_text(encoding="utf-8")
-            self.assertIn("yamlish.parse_block(", text, name)
+            uses_shared = "yamlish." in text and (
+                "yamlish.parse_block(" in text
+                or "yamlish.block_text(" in text
+                or "yamlish.findall_blocks(" in text
+                or "yamlish.iter_block_texts(" in text
+                or "yamlish.has_block(" in text
+            )
+            self.assertTrue(uses_shared, name)
             self.assertNotRegex(text, self.INLINE_PARSER.pattern, name)
 
     def test_inline_yaml_block_parsers_match_the_d2_backlog(self) -> None:

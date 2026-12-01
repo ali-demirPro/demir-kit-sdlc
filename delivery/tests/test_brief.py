@@ -1907,9 +1907,11 @@ class PreviousRejectionTests(unittest.TestCase):
         )
 
     def evidence_record(self, body: str) -> dict:
-        match = brief.EVIDENCE_BLOCK_RE.search(body)
-        self.assertIsNotNone(match)
-        return yaml.safe_load(match.group(1))
+        from kitlib import yamlish
+
+        record = yamlish.parse_block(body, "demir-kit-evidence")
+        self.assertTrue(record)
+        return record
 
     def schema_errors(self, record: dict) -> list[str]:
         schema = json.loads(

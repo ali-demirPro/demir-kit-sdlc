@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+from kitlib.paths import KIT_ROOT as ROOT
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 
@@ -29,7 +29,7 @@ class OrcaCapabilityError(RuntimeError):
     """The installed Orca CLI lacks a command or flag the kit needs."""
 
 
-def project_root(project: Path | None = None) -> Path:
+def _resolve_project(project: Path | None = None) -> Path:
     return Path(project).resolve() if project else routing.project_root(ROOT)
 
 
@@ -61,7 +61,7 @@ def fetch_schema(project: Path) -> dict:
 
 
 def load_schema(project: Path | None = None, refresh: bool = False) -> dict:
-    project = project_root(project)
+    project = _resolve_project(project)
     path = cache_path(project)
     if not refresh and path.is_file():
         try:
@@ -146,7 +146,7 @@ def require(
 
 
 def runtime_ok(project: Path | None = None) -> bool:
-    project = project_root(project)
+    project = _resolve_project(project)
     result = run(["orca", "status", "--json"], project)
     if result.returncode != 0:
         return False
@@ -197,7 +197,7 @@ def main() -> int:
                 {
                     "schema_version": schema.get("schemaVersion"),
                     "command_count": len(schema.get("commands") or []),
-                    "cache": str(cache_path(project_root(args.project))),
+                    "cache": str(cache_path(_resolve_project(args.project))),
                 },
                 ensure_ascii=False,
                 indent=2,
